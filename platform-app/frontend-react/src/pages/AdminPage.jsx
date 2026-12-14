@@ -114,6 +114,22 @@ export default function AdminPage() {
         if (data.gateway) setGateway(data.gateway);
       })
       .catch(err => console.error("Failed to load admin config:", err));
+
+    const onGuardrailsUpdated = (e) => {
+      const detail = e?.detail;
+      if (!detail) return;
+      if (detail.strict_compliance_mode !== undefined) {
+        setStrictComplianceMode(detail.strict_compliance_mode);
+      }
+      if (detail.enable_zero_shot_audit !== undefined) {
+        setEnableZeroShotAudit(detail.enable_zero_shot_audit);
+      }
+      if (detail.active_domain) {
+        setActiveDomain(detail.active_domain);
+      }
+    };
+    window.addEventListener('ckp:guardrails_updated', onGuardrailsUpdated);
+    return () => window.removeEventListener('ckp:guardrails_updated', onGuardrailsUpdated);
   }, []);
 
   const applyDomainPreset = (preset) => {

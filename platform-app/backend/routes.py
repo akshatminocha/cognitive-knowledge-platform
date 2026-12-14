@@ -27,6 +27,12 @@ from pathlib import Path
 
 from backend.auth.dependencies import get_current_user, require_admin, enforce_quota
 from backend.auth.service import AuthService, AccessRole, TokenPayload
+from backend.meta_agent import (
+    GuardrailsToggleRequest,
+    MetaAgentRequest,
+    MetaAgentResponse,
+    MetaAgentService,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1662,4 +1668,107 @@ async def reject_evolution_proposal(
     except Exception as e:
         logger.error(f"Error rejecting proposal: {e}")
         raise HTTPException(status_code=500, detail=f"Rejection failed: {str(e)}")
+
+
+# ---------------------------------------------------------------------------
+# Phase 8: UKA Meta Agent Endpoints
+# ---------------------------------------------------------------------------
+@router.post("/meta-agent/assist", response_model=MetaAgentResponse)
+async def meta_agent_assist(
+    request: Request,
+    body: MetaAgentRequest,
+    user: TokenPayload = Depends(get_current_user),
+):
+    """Route-aware Meta Agent copilot returning guidance, live stats, and actions."""
+    ontology_mgr = getattr(request.app.state, "ontology_manager", None)
+    schemas = ontology_mgr.list_available() if ontology_mgr else None
+    svc = MetaAgentService(available_schemas=schemas)
+
+    # Assemble live non-blocking telemetry snapshot
+    snapshot: dict[str, Any] = {}
+    guardrail_engine = getattr(request.app.state, "guardrails", None)
+    if guardrail_engine:
+        cfg = guardrail_engine.config
+        snapshot["guardrails"] = {
+            "enabled": getattr(cfg.data_protection, "enabled", True),
+            "active_domain": getattr(cfg.data_protection, "active_domain", "healthtech"),
+            "enable_zero_shot_audit": getattr(cfg.data_protection, "enable_zero_shot_audit", True),
+            "strict_compliance_mode": getattr(cfg.data_protection, "strict_compliance_mode", False),
+        }
+
+    crawler = getattr(request.app.state, "crawler", None)
+    if crawler:
+        try:
+            snapshot["crawler"] = crawler.get_status()
+        except Exception:
+            pass
+
+    alert_engine = getattr(request.app.state, "alert_engine", None)
+    if alert_engine:
+        try:
+            snapshot["unread_alerts"] = alert_engine.store.get_unread_count()
+            snapshot["active_rules_count"] = len(alert_engine.store.list_rules(enabled_only=True))
+        except Exception:
+            pass
+
+    gateway = getattr(request.app.state, "gateway", None)
+    if gateway and getattr(gateway, "telemetry", None):
+        try:
+            snapshot["monitoring"] = gateway.telemetry.get_summary()
+        except Exception:
+            pass
+
+    return await svc.assist(req=body, user_role=user.role.value, snapshot=snapshot)
+
+
+@router.post("/meta-agent/guardrails/toggle")
+async def meta_agent_toggle_guardrails(
+    request: Request,
+    body: GuardrailsToggleRequest = GuardrailsToggleRequest(),
+    user: TokenPayload = Depends(require_admin),
+):
+    """Toggle runtime guardrails / strict compliance mode & persist to admin config."""
+    guardrail_engine = getattr(request.app.state, "guardrails", None)
+    updated_state: dict[str, Any] = {}
+
+    if guardrail_engine:
+        dp = guardrail_engine.config.data_protection
+        if body.enabled is not None:
+            dp.enabled = body.enabled
+        if body.strict_compliance_mode is not None:
+            dp.strict_compliance_mode = body.strict_compliance_mode
+        else:
+            dp.strict_compliance_mode = not dp.strict_compliance_mode
+        if body.enable_zero_shot_audit is not None:
+            dp.enable_zero_shot_audit = body.enable_zero_shot_audit
+        if body.active_domain is not None:
+            from guardrails.config import DomainType
+            try:
+                dp.active_domain = DomainType(body.active_domain.lower())
+            except ValueError:
+                pass
+        updated_state = {
+            "enabled": dp.enabled,
+            "strict_compliance_mode": dp.strict_compliance_mode,
+            "enable_zero_shot_audit": dp.enable_zero_shot_audit,
+            "active_domain": str(dp.active_domain.value if hasattr(dp.active_domain, "value") else dp.active_domain),
+        }
+
+    # Sync admin_config.json if present
+    existing: dict[str, Any] = {}
+    if os.path.exists(ADMIN_CONFIG_PATH):
+        try:
+            with open(ADMIN_CONFIG_PATH, "r") as f:
+                existing = json.load(f)
+        except Exception:
+            existing = {}
+    if updated_state:
+        existing["strictComplianceMode"] = updated_state["strict_compliance_mode"]
+        existing["enableZeroShotAudit"] = updated_state["enable_zero_shot_audit"]
+        existing["activeDomain"] = updated_state["active_domain"]
+        os.makedirs(os.path.dirname(ADMIN_CONFIG_PATH) or ".", exist_ok=True)
+        with open(ADMIN_CONFIG_PATH, "w") as f:
+            json.dump(existing, f)
+
+    return {"status": "updated", "guardrails": updated_state}
 

@@ -28,6 +28,7 @@ import {
   toggleCrawler,
   getCrawlerLogs,
   scanCrawlerNow,
+  getActiveSchema,
 } from '../api/client';
 import './IngestPage.css';
 
@@ -64,6 +65,7 @@ export default function IngestPage() {
   const [error, setError] = useState(null);
   const [chunkSize, setChunkSize] = useState(512);
   const [overlap, setOverlap] = useState(64);
+  const [activeSchema, setActiveSchema] = useState(getActiveSchema);
 
   // Autonomous Crawler state
   const [crawlerStatus, setCrawlerStatus] = useState(null);
@@ -87,7 +89,17 @@ export default function IngestPage() {
   useEffect(() => {
     fetchCrawlerData();
     const interval = setInterval(fetchCrawlerData, 5000);
-    return () => clearInterval(interval);
+    const onSchemaChanged = (e) => {
+      if (e?.detail?.schema) setActiveSchema(e.detail.schema);
+    };
+    const onCrawlerUpdated = () => fetchCrawlerData();
+    window.addEventListener('ckp:schema_changed', onSchemaChanged);
+    window.addEventListener('ckp:crawler_updated', onCrawlerUpdated);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('ckp:schema_changed', onSchemaChanged);
+      window.removeEventListener('ckp:crawler_updated', onCrawlerUpdated);
+    };
   }, []);
 
   const handleDrop = (e) => {
@@ -108,7 +120,7 @@ export default function IngestPage() {
     setError(null);
     setResult(null);
     try {
-      const res = await ingestFile(file, 'healthtech', chunkSize, overlap);
+      const res = await ingestFile(file, activeSchema, chunkSize, overlap);
       setResult(res);
       fetchCrawlerData();
     } catch (err) {

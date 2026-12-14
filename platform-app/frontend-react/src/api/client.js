@@ -8,13 +8,20 @@
 const API_BASE = 'http://localhost:8000/api/v2';
 
 // ---------------------------------------------------------------------------
-// Token helpers
+// Token & Shared Workspace State helpers
 // ---------------------------------------------------------------------------
-const TOKEN_KEY = 'ckp_access_token';
-const ROLE_KEY  = 'ckp_access_role';
+const TOKEN_KEY  = 'ckp_access_token';
+const ROLE_KEY   = 'ckp_access_role';
+const SCHEMA_KEY = 'ckp_active_schema';
 
 export function getStoredToken()  { return sessionStorage.getItem(TOKEN_KEY); }
 export function getStoredRole()   { return sessionStorage.getItem(ROLE_KEY); }
+export function getActiveSchema() { return localStorage.getItem(SCHEMA_KEY) || 'healthtech'; }
+export function setActiveSchemaState(schema) {
+  if (!schema) return;
+  localStorage.setItem(SCHEMA_KEY, schema);
+  window.dispatchEvent(new CustomEvent('ckp:schema_changed', { detail: { schema } }));
+}
 export function storeAuth(token, role) {
   sessionStorage.setItem(TOKEN_KEY, token);
   sessionStorage.setItem(ROLE_KEY, role);
@@ -455,6 +462,29 @@ export async function rejectEvolutionProposal(proposalId, notes = '') {
   return fetchJSON(`${API_BASE}/ontology/evolution/proposals/${proposalId}/reject`, {
     method: 'POST',
     body: JSON.stringify({ notes }),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Phase 8: UKA Meta Agent APIs
+// ---------------------------------------------------------------------------
+export async function askMetaAgent(message, route = '/', activeSchema = 'healthtech', activeSessionId = null, clientState = {}) {
+  return fetchJSON(`${API_BASE}/meta-agent/assist`, {
+    method: 'POST',
+    body: JSON.stringify({
+      message,
+      route,
+      active_schema: activeSchema,
+      active_session_id: activeSessionId,
+      client_state: clientState,
+    }),
+  });
+}
+
+export async function toggleGuardrailsRuntime(updates = {}) {
+  return fetchJSON(`${API_BASE}/meta-agent/guardrails/toggle`, {
+    method: 'POST',
+    body: JSON.stringify(updates),
   });
 }
 

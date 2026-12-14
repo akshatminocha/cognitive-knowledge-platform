@@ -5,7 +5,7 @@ import {
   ArrowRightLeft, Globe, Wrench, UploadCloud, Download, CheckCircle2, AlertCircle, X, FileArchive, Plus, Table, Loader2 
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
-import { queryAgent, streamAgentQuery, getSkills, listSessions, getSession, deleteSession, exportUKA, importUKA } from '../api/client';
+import { queryAgent, streamAgentQuery, getSkills, listSessions, getSession, deleteSession, exportUKA, importUKA, getActiveSchema } from '../api/client';
 import './ChatPage.css';
 
 export default function ChatPage() {
@@ -14,6 +14,7 @@ export default function ChatPage() {
   const [loading, setLoading] = useState(false);
   const [skills, setSkills] = useState([]);
   const [activeSkill, setActiveSkill] = useState('auto');
+  const [activeSchema, setActiveSchema] = useState(getActiveSchema);
   const [sessionId, setSessionId] = useState(null);
   const messagesEndRef = useRef(null);
 
@@ -53,6 +54,17 @@ export default function ChatPage() {
         handleSessionClick(sessionList[0].session_id);
       }
     });
+
+    const onSchemaChanged = (e) => {
+      if (e?.detail?.schema) setActiveSchema(e.detail.schema);
+    };
+    const onNewChat = () => clearChat();
+    window.addEventListener('ckp:schema_changed', onSchemaChanged);
+    window.addEventListener('ckp:new_chat', onNewChat);
+    return () => {
+      window.removeEventListener('ckp:schema_changed', onSchemaChanged);
+      window.removeEventListener('ckp:new_chat', onNewChat);
+    };
   }, []);
   useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
 
@@ -149,7 +161,7 @@ export default function ChatPage() {
       await streamAgentQuery(
         q,
         sessionId,
-        'healthtech',
+        activeSchema,
         activeSkill,
         activeModel,
         (event) => {
@@ -262,7 +274,7 @@ export default function ChatPage() {
     } catch (err) {
       console.warn("Streaming error, falling back to batch query:", err);
       try {
-        const result = await queryAgent(q, sessionId, 'healthtech', activeSkill, activeModel);
+        const result = await queryAgent(q, sessionId, activeSchema, activeSkill, activeModel);
         setMessages(prev => {
           const next = [...prev];
           const last = next[next.length - 1];

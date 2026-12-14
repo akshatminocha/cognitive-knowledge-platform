@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react';
-import { NavLink, useLocation } from 'react-router-dom';
+import { NavLink } from 'react-router-dom';
 import { MessageSquare, Upload, Library, Activity, Brain, ChevronLeft, ChevronRight, CheckCircle2, XCircle, Settings, BarChart3, LogOut, ShieldCheck, Eye, Bell } from 'lucide-react';
-import { getHealth, getSchemas, logoutSession, getStoredRole, getUnreadAlertsCount } from '../api/client';
+import { getHealth, getSchemas, logoutSession, getStoredRole, getUnreadAlertsCount, getActiveSchema, setActiveSchemaState } from '../api/client';
+import MetaAgentWidget from './MetaAgentWidget';
 import './Layout.css';
 
 const NAV_ITEMS = [
@@ -18,19 +19,28 @@ export default function Layout({ children, quota, onLogout }) {
   const [collapsed, setCollapsed] = useState(false);
   const [health, setHealth] = useState({});
   const [schemas, setSchemas] = useState([]);
-  const [activeSchema, setActiveSchema] = useState('healthtech');
+  const [activeSchema, setActiveSchema] = useState(getActiveSchema);
   const [unreadAlerts, setUnreadAlerts] = useState(0);
-  const location = useLocation();
 
   useEffect(() => {
     getHealth().then(setHealth);
-    getSchemas().then(s => { setSchemas(s); if (s.length) setActiveSchema(s[0]); });
-    
+    getSchemas().then(s => {
+      setSchemas(s);
+      if (s.length && !s.includes(getActiveSchema())) {
+        setActiveSchema(s[0]);
+        setActiveSchemaState(s[0]);
+      }
+    });
+
+    const onSchemaChanged = (e) => {
+      if (e?.detail?.schema) setActiveSchema(e.detail.schema);
+    };
+    window.addEventListener('ckp:schema_changed', onSchemaChanged);
+
     const fetchUnread = () => {
       getUnreadAlertsCount().then(d => {
-        if (d && typeof d.unread_count === 'number') {
-          setUnreadAlerts(d.unread_count);
-        }
+        const count = typeof d === 'number' ? d : (d?.unread_count ?? 0);
+        setUnreadAlerts(count);
       }).catch(() => {});
     };
     fetchUnread();
@@ -39,7 +49,10 @@ export default function Layout({ children, quota, onLogout }) {
       getHealth().then(setHealth);
       fetchUnread();
     }, 15000);
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('ckp:schema_changed', onSchemaChanged);
+    };
   }, []);
 
   const isHealthy = health.status === 'healthy';
@@ -85,7 +98,14 @@ export default function Layout({ children, quota, onLogout }) {
         {!collapsed && (
           <div className="sidebar-schema">
             <label className="sidebar-label">Active Schema</label>
-            <select value={activeSchema} onChange={e => setActiveSchema(e.target.value)} className="sidebar-select">
+            <select
+              value={activeSchema}
+              onChange={e => {
+                setActiveSchema(e.target.value);
+                setActiveSchemaState(e.target.value);
+              }}
+              className="sidebar-select"
+            >
               {schemas.map(s => <option key={s} value={s}>{s}</option>)}
             </select>
           </div>
@@ -148,6 +168,13 @@ export default function Layout({ children, quota, onLogout }) {
       <main className={`main-content ${collapsed ? 'expanded' : ''}`}>
         {children}
       </main>
+
+      <MetaAgentWidget
+        activeSchema={activeSchema}
+        schemas={schemas.length ? schemas : ['healthtech', 'fintech', 'edtech', 'enterprise_ops']}
+        onSchemaChange={setActiveSchema}
+        unreadAlerts={unreadAlerts}
+      />
     </div>
   );
 }
