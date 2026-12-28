@@ -2,9 +2,17 @@
  * UKA Studio & Inspector — Side Panel Controller (Manifest V3)
  */
 
-import { packageWebPageToUka, inspectUkaBundle } from '../lib/uka-packager.js';
+import {
+  packageWebPageToUka,
+  inspectUkaBundle,
+  buildLlmContextPacket,
+  buildHarnessReadInstruction,
+} from '../lib/uka-packager.js';
 
 let activeClipData = null;
+let activeInspection = null;
+let activeInspectedBuffer = null;
+let activeInspectedFilename = 'artifact.uka';
 
 // Tab elements
 const tabButtons = document.querySelectorAll('.nav-tab');
@@ -44,6 +52,12 @@ const elInsEdges = document.getElementById('ins-edges-count');
 const elInsChunks = document.getElementById('ins-chunks-count');
 const elFileList = document.getElementById('file-verification-list');
 const elInsContextView = document.getElementById('ins-context-view');
+const elClipStatusBadge = document.getElementById('clip-status-badge');
+const elBtnCopyContext = document.getElementById('btn-copy-context');
+const elBtnInjectChat = document.getElementById('btn-inject-chat');
+const elBtnDownloadZipAlias = document.getElementById('btn-download-zip-alias');
+const elBtnCopyHarnessCmd = document.getElementById('btn-copy-harness-cmd');
+const elBridgeStatus = document.getElementById('inspect-bridge-status');
 
 // Settings elements
 const elCfgBackendUrl = document.getElementById('cfg-backend-url');
@@ -131,6 +145,15 @@ function renderClippedPage(data) {
   elClipTitle.textContent = data.title || 'Untitled Web Document';
   elClipUrl.textContent = data.url || '--';
   elClipUrl.href = data.url || '#';
+  if (elClipStatusBadge) {
+    const modeLabels = {
+      'ai-chat': `AI Chat (${data.messages?.length || 0} turns)`,
+      'selection': 'Selected Text',
+      'google-workspace-canvas': 'Workspace Canvas',
+      'article-dom': 'Active Tab',
+    };
+    elClipStatusBadge.textContent = modeLabels[data.extractionMode] || 'Active Tab';
+  }
 
   elClipStatWords.textContent = (data.wordCount || 0).toLocaleString();
   elClipStatEntities.textContent = (data.entities?.length || 0).toLocaleString();
@@ -252,12 +275,71 @@ function setupInspector() {
     const file = e.dataTransfer.files?.[0];
     if (file) inspectFile(file);
   });
+
+  elBtnCopyContext?.addEventListener('click', async () => {
+    if (!activeInspection) return;
+    const packet = buildLlmContextPacket(activeInspection);
+    await navigator.clipboard.writeText(packet);
+    showBridgeStatus('success', 'Copied structured LLM context packet to clipboard!');
+  });
+
+  elBtnCopyHarnessCmd?.addEventListener('click', async () => {
+    const instruction = buildHarnessReadInstruction(activeInspectedFilename);
+    await navigator.clipboard.writeText(instruction);
+    showBridgeStatus('success', 'Copied harness read instructions for Claude Code / Codex / Cursor!');
+  });
+
+  elBtnDownloadZipAlias?.addEventListener('click', async () => {
+    if (!activeInspectedBuffer) return;
+    const blob = new Blob([activeInspectedBuffer], { type: 'application/zip' });
+    const dataUrl = await blobToDataUrl(blob);
+    const zipName = activeInspectedFilename.replace(/\.uka$/i, '') + '-uka.zip';
+    const res = await chrome.runtime.sendMessage({
+      action: 'DOWNLOAD_UKA_FILE',
+      dataUrl,
+      filename: zipName,
+    });
+    if (res?.success) {
+      showBridgeStatus('success', `Saved standard ZIP alias: ${zipName}`);
+    } else {
+      showBridgeStatus('error', res?.error || 'Could not download .zip copy');
+    }
+  });
+
+  elBtnInjectChat?.addEventListener('click', async () => {
+    if (!activeInspection) return;
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab?.id) throw new Error('No active browser tab');
+      const packet = buildLlmContextPacket(activeInspection);
+      let resp;
+      try {
+        resp = await chrome.tabs.sendMessage(tab.id, { action: 'INJECT_UKA_CONTEXT', contextText: packet });
+      } catch {
+        await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content/content-script.js'] });
+        resp = await chrome.tabs.sendMessage(tab.id, { action: 'INJECT_UKA_CONTEXT', contextText: packet });
+      }
+      if (!resp?.success) throw new Error(resp?.error || 'Injection failed');
+      showBridgeStatus('success', `Injected .uka context into active tab (${tab.title || tab.url}).`);
+    } catch (err) {
+      showBridgeStatus('error', `Could not inject: ${err.message}. Use Copy LLM Prompt instead.`);
+    }
+  });
+}
+
+function showBridgeStatus(type, msg) {
+  if (!elBridgeStatus) return;
+  elBridgeStatus.className = `status-banner ${type}`;
+  elBridgeStatus.textContent = msg;
 }
 
 async function inspectFile(file) {
   try {
     const arrayBuffer = await file.arrayBuffer();
     const inspection = await inspectUkaBundle(arrayBuffer);
+    activeInspection = inspection;
+    activeInspectedBuffer = arrayBuffer;
+    activeInspectedFilename = file.name || 'artifact.uka';
     renderInspectionResults(inspection, file.name);
   } catch (err) {
     console.error('[SidePanel] Inspection failed:', err);
@@ -316,7 +398,7 @@ function renderInspectionResults(data, filename) {
 async function setupSettings() {
   const defaults = {
     ckpBackendUrl: 'http://localhost:8000',
-    adminPasscode: 'ckp-admin-2026',
+    adminPasscode: 'ckp-admin-2025',
     defaultDomain: 'healthtech',
     savedBundlesCount: 0,
   };

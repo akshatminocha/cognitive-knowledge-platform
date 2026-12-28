@@ -39,7 +39,7 @@ class TestExtensionManifestAndAssets(unittest.TestCase):
 
         # Permissions check
         permissions = set(manifest.get("permissions", []))
-        expected_permissions = {"activeTab", "scripting", "storage", "sidePanel", "downloads"}
+        expected_permissions = {"activeTab", "scripting", "storage", "sidePanel", "downloads", "contextMenus"}
         assert expected_permissions.issubset(permissions), f"Missing permissions: {expected_permissions - permissions}"
 
         # Action & Side Panel check
@@ -241,3 +241,41 @@ import('{EXTENSION_ROOT.resolve() / "lib" / "uka-packager.js"}').then(async (m) 
         # Cleanup
         if tampered_path.exists():
             tampered_path.unlink()
+
+    def test_ai_chat_transcript_packaging_and_portable_context_bridge(self):
+        """Verify AI chat turns package into conversations/transcript.json and build portable LLM packets."""
+        node_script = f"""
+import('{EXTENSION_ROOT.resolve() / "lib" / "uka-packager.js"}').then(async (m) => {{
+  const res = await m.packageWebPageToUka({{
+    url: 'https://claude.ai/chat/abc-123',
+    title: 'Claude GraphRAG Session',
+    host: 'claude.ai',
+    content: 'User asked about GraphRAG',
+    messages: [
+      {{ role: 'user', content: 'Explain GraphRAG portability.' }},
+      {{ role: 'assistant', content: 'GraphRAG exports to portable .uka containers.' }}
+    ],
+    entities: [{{ name: 'GraphRAG', label: 'DomainConcept', occurrences: 3 }}],
+    schemaDomain: 'enterprise_ops'
+  }});
+  const ins = await m.inspectUkaBundle(res.buffer.buffer);
+  const packet = m.buildLlmContextPacket(ins);
+  const harnessCmd = m.buildHarnessReadInstruction(res.fileName);
+  process.stdout.write(JSON.stringify({{
+    integrityPassed: ins.integrityPassed,
+    messagesCount: ins.messagesCount,
+    hasTag: packet.includes('<uka_context') && packet.includes('GraphRAG exports to portable'),
+    hasCmd: harnessCmd.includes('manifest.json') && harnessCmd.includes('context.md')
+  }}));
+}}).catch(err => {{
+  console.error(err);
+  process.exit(1);
+}});
+"""
+        proc = subprocess.run(["node", "-e", node_script], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = json.loads(proc.stdout)
+        self.assertTrue(out["integrityPassed"])
+        self.assertEqual(out["messagesCount"], 2)
+        self.assertTrue(out["hasTag"])
+        self.assertTrue(out["hasCmd"])

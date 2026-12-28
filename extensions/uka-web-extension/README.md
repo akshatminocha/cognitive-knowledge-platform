@@ -8,10 +8,11 @@ It operates completely client-side in Google Chrome (and Chromium browsers) with
 
 ## Key Capabilities
 
-1. **Intelligent Web Clipper**:
+1. **Intelligent Web, AI Chat & Selection Clipper (Outbound → `.uka`)**:
    - Strips boilerplate (navigation, footers, ads) and distills primary article content into structured Markdown.
-   - Extracts structured tables and formats them into GitHub Flavored Markdown.
-   - Identifies candidate domain entities (clinical terms, ICD codes, companies, tickers, people).
+   - Extracts AI conversation turns on `claude.ai` and `chatgpt.com` directly into `conversations/transcript.json`.
+   - Prioritizes active text selection (enabling clean capture from canvas-rendered Google Docs & Workspace tabs).
+   - Extracts structured tables (GFM) and identifies candidate domain entities.
    - Generates Palantir-governed ontology schemas (`ontology/schema.yaml`) matching the active domain (`healthtech`, `fintech`, `general`).
    - Produces canonical `.uka` v0.1 archive bundles directly in the browser.
 
@@ -19,11 +20,11 @@ It operates completely client-side in Google Chrome (and Chromium browsers) with
    - Direct multipart upload to CKP platform backend (`POST /api/v2/uka/import`).
    - Automatically rehydrates graph topology into Neo4j and vector chunks into Qdrant.
 
-3. **In-Browser UKA Inspector (Side Panel)**:
-   - Drag-and-drop any `.uka` or `.zip` file into the persistent Chrome Side Panel.
-   - Verifies SHA-256 cryptographic signatures against `manifest.json`.
-   - Explores component files (`context.md`, `schema.yaml`, `subgraph.json`, `chunks.json`).
-   - Displays graph topology stats (nodes, edges) and vector chunk counts.
+3. **In-Browser UKA Inspector & Portable LLM / Harness Bridge (`.uka` → Any Harness)**:
+   - Drag-and-drop any `.uka` or `.zip` file into the persistent Chrome Side Panel to verify SHA-256 cryptographic signatures against `manifest.json`.
+   - **Inject into Active Tab:** Inserts distilled `<uka_context>` packets directly into `claude.ai`, `chatgpt.com`, `gemini.google.com`, or active composers.
+   - **Copy LLM Prompt / Copy Agent Command:** Copies a self-contained prompt or file-reading instruction for **Claude Code**, **Codex**, **Cursor**, and **Antigravity**.
+   - **Download `.zip` Copy:** Saves an identical `.zip` alias for web interfaces that restrict `.uka` file extensions during upload.
 
 ---
 

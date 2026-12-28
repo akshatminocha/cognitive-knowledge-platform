@@ -17,6 +17,18 @@
         sendResponse({ success: false, error: err.message });
       }
       return true;
+    } else if (message.action === 'INJECT_UKA_CONTEXT') {
+      try {
+        const injected = injectContextIntoActiveComposer(message.contextText || '');
+        if (!injected) {
+          throw new Error('No active prompt input or editable composer found on this page.');
+        }
+        showClipToast('UKA Context Injected', `Inserted ${(message.contextText || '').length} chars into composer`);
+        sendResponse({ success: true });
+      } catch (err) {
+        sendResponse({ success: false, error: err.message });
+      }
+      return true;
     } else if (message.action === 'SHOW_CLIP_NOTIFICATION') {
       showClipToast(message.title || 'Knowledge Clipped', message.subtitle || 'Saved as .UKA bundle');
       sendResponse({ success: true });
@@ -24,12 +36,37 @@
     }
   });
 
+  function extractAiConversationTurns(host) {
+    const turns = [];
+    if (host.includes('chatgpt.com') || host.includes('chat.openai.com')) {
+      document.querySelectorAll('[data-message-author-role]').forEach(el => {
+        const role = el.getAttribute('data-message-author-role') === 'assistant' ? 'assistant' : 'user';
+        const text = el.innerText?.trim();
+        if (text) turns.push({ role, content: text });
+      });
+    } else if (host.includes('claude.ai')) {
+      document.querySelectorAll('[data-testid="user-message"], .font-claude-response, [data-is-streaming]').forEach(el => {
+        const isUser = el.getAttribute('data-testid') === 'user-message';
+        const text = el.innerText?.trim();
+        if (text) turns.push({ role: isUser ? 'user' : 'assistant', content: text });
+      });
+    }
+    return turns;
+  }
+
   function extractPageContent() {
     const title = getTitle();
     const url = window.location.href;
+    const host = window.location.hostname || '';
     const author = getAuthor();
     const publishDate = getPublishDate();
     const metaDescription = getMetaDescription();
+
+    // 1. Prioritize active user selection (critical for canvas apps like Google Docs)
+    const selectionText = window.getSelection ? window.getSelection().toString().trim() : '';
+
+    // 2. Check structured AI chat harnesses (ChatGPT, Claude.ai)
+    const aiTurns = extractAiConversationTurns(host);
 
     // Clone DOM body to extract content safely without modifying live DOM
     const clone = document.body.cloneNode(true);
@@ -63,8 +100,21 @@
       }
     });
 
-    // Convert cleaned content to readable Markdown
-    const markdownContent = convertNodeToMarkdown(clone);
+    let extractionMode = 'article-dom';
+    let markdownContent = convertNodeToMarkdown(clone);
+
+    if (selectionText.length >= 30) {
+      extractionMode = 'selection';
+      markdownContent = selectionText;
+    } else if (aiTurns.length > 0) {
+      extractionMode = 'ai-chat';
+      markdownContent = aiTurns.map(t => `### ${t.role === 'assistant' ? 'Assistant' : 'User'}\n${t.content}`).join('\n\n');
+    } else if (host.includes('docs.google.com') && markdownContent.length < 150) {
+      extractionMode = 'google-workspace-canvas';
+      markdownContent =
+        `${title}\n\n[Google Docs uses HTML5 Canvas rendering. Select desired text before clipping, or copy & import the document into CKP for full archival.]\n` +
+        markdownContent;
+    }
 
     // Heuristic entity harvesting (Capitalized terms, acronyms, drug/disease candidates)
     const entities = harvestCandidateEntities(markdownContent);
@@ -72,6 +122,9 @@
     return {
       title,
       url,
+      host,
+      extractionMode,
+      messages: aiTurns,
       author,
       publishDate,
       metaDescription,
@@ -80,8 +133,48 @@
       tables,
       images: images.slice(0, 10),
       entities,
-      wordCount: markdownContent.split(/\s+/).length,
+      wordCount: markdownContent.split(/\s+/).filter(Boolean).length,
     };
+  }
+
+  function injectContextIntoActiveComposer(contextText) {
+    if (!contextText) return false;
+    const selectors = [
+      '#prompt-textarea',                 // ChatGPT
+      'div.ProseMirror[contenteditable="true"]', // Claude.ai & TipTap editors
+      'div.ql-editor[contenteditable="true"]',   // Gemini Web
+      'textarea',
+      '[contenteditable="true"]',
+    ];
+    let target = document.activeElement;
+    const isEditable = (el) =>
+      el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' || el.isContentEditable);
+
+    if (!isEditable(target)) {
+      for (const sel of selectors) {
+        const candidates = Array.from(document.querySelectorAll(sel));
+        target = candidates.find(el => el.offsetParent !== null) || candidates[0];
+        if (target) break;
+      }
+    }
+    if (!target) return false;
+
+    target.focus();
+    if (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT') {
+      const existing = target.value ? `${target.value}\n\n` : '';
+      target.value = `${existing}${contextText}`;
+      target.dispatchEvent(new Event('input', { bubbles: true }));
+      target.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    }
+
+    if (target.isContentEditable) {
+      const existing = target.innerText?.trim() ? `${target.innerText}\n\n` : '';
+      target.innerText = `${existing}${contextText}`;
+      target.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: contextText }));
+      return true;
+    }
+    return false;
   }
 
   function getTitle() {

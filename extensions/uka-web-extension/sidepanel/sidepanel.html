@@ -187,7 +187,24 @@
             <div id="file-verification-list" class="file-list"></div>
           </div>
 
-          <!-- Component Viewer -->
+          <!-- Component Viewer & Inbound Portability Bridge -->
+          <div class="card section-card">
+            <div class="section-header-flex">
+              <span class="section-title">Portable LLM &amp; Agent Harness Bridge</span>
+              <span class="badge badge-purple">Universal</span>
+            </div>
+            <p class="bridge-help">
+              Send this <code>.uka</code> artifact into Claude.ai, ChatGPT, Gemini, Claude Code, Codex, or Cursor using standard Markdown/ZIP formats.
+            </p>
+            <div class="bridge-actions-grid">
+              <button id="btn-copy-context" class="btn btn-secondary">Copy LLM Prompt</button>
+              <button id="btn-inject-chat" class="btn btn-primary">Inject into Active Tab</button>
+              <button id="btn-download-zip-alias" class="btn btn-secondary">Download .zip Copy</button>
+              <button id="btn-copy-harness-cmd" class="btn btn-secondary">Copy Agent Command</button>
+            </div>
+            <div id="inspect-bridge-status" class="status-banner hidden"></div>
+          </div>
+
           <div class="card section-card">
             <div class="section-header-flex">
               <span class="section-title">Layer 1: Human &amp; Zero-Shot Context</span>
@@ -211,7 +228,7 @@
 
           <div class="form-group">
             <label class="form-label" for="cfg-passcode">Admin Passcode</label>
-            <input type="password" id="cfg-passcode" class="form-input" value="ckp-admin-2026">
+            <input type="password" id="cfg-passcode" class="form-input" value="ckp-admin-2025">
           </div>
 
           <div class="form-group">

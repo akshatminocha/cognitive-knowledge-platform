@@ -10,7 +10,7 @@ chrome.runtime.onInstalled.addListener(async () => {
   // Default configuration in storage
   const defaults = {
     ckpBackendUrl: 'http://localhost:8000',
-    adminPasscode: 'ckp-admin-2026',
+    adminPasscode: 'ckp-admin-2025',
     defaultDomain: 'healthtech',
     autoSync: false,
     savedBundlesCount: 0,
