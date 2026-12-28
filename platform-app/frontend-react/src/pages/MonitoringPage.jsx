@@ -18,7 +18,7 @@ import {
   Globe, 
   Network 
 } from 'lucide-react';
-import { getMonitoringLogs, getMonitoringSummary, exportMonitoring } from '../api/client';
+import { getMonitoringLogs, getMonitoringSummary, exportMonitoring, consumeUiCommand } from '../api/client';
 import './MonitoringPage.css';
 
 export default function MonitoringPage() {
@@ -49,6 +49,21 @@ export default function MonitoringPage() {
       setLoading(false);
     }
   }, [search, modelFilter, smartRoutedFilter]);
+
+  useEffect(() => {
+    const applyMonitoringCmd = (cmd) => {
+      if (!cmd) return;
+      if (cmd.model !== undefined) setModelFilter(cmd.model);
+      if (cmd.smart_routed !== undefined) setSmartRoutedFilter(cmd.smart_routed);
+      if (cmd.search !== undefined) setSearch(cmd.search);
+    };
+    applyMonitoringCmd(consumeUiCommand('/monitoring'));
+    const onUiCmd = (e) => {
+      if (e?.detail?.route === '/monitoring') applyMonitoringCmd(e.detail);
+    };
+    window.addEventListener('ckp:ui_command', onUiCmd);
+    return () => window.removeEventListener('ckp:ui_command', onUiCmd);
+  }, []);
 
   useEffect(() => {
     fetchTelemetry();

@@ -12,7 +12,8 @@ import {
   createAlertRule,
   toggleAlertRule,
   deleteAlertRule,
-  getStoredRole
+  getStoredRole,
+  consumeUiCommand
 } from '../api/client';
 import './AlertsPage.css';
 
@@ -61,6 +62,25 @@ export default function AlertsPage() {
       console.error("Failed to load rules:", err);
     }
   };
+
+  useEffect(() => {
+    const applyAlertsCommand = (cmd) => {
+      if (!cmd) return;
+      if (cmd.tab) setActiveTab(cmd.tab);
+      if (cmd.status !== undefined) setStatusFilter(cmd.status);
+      if (cmd.severity !== undefined) setSeverityFilter(cmd.severity);
+      if (cmd.open_rule_modal) {
+        setActiveTab('rules');
+        setShowRuleModal(true);
+      }
+    };
+    applyAlertsCommand(consumeUiCommand('/alerts'));
+    const onUiCmd = (e) => {
+      if (e?.detail?.route === '/alerts') applyAlertsCommand(e.detail);
+    };
+    window.addEventListener('ckp:ui_command', onUiCmd);
+    return () => window.removeEventListener('ckp:ui_command', onUiCmd);
+  }, []);
 
   useEffect(() => {
     if (activeTab === 'feed') {

@@ -93,6 +93,55 @@ async def test_meta_agent_action_extraction_and_rbac():
     assert scan_actions[0].requires_admin is True
     assert "Admin Required" in scan_actions[0].label
 
+    # Filter fields, sub-tabs, PII inspect, reconcile scan, and walkthroughs
+    res_alerts_filter = await svc.assist(
+        MetaAgentRequest(message="Show critical unread alerts", route="/alerts", client_state={"offline_mode": True}),
+        user_role="demo",
+    )
+    assert any(
+        a.action_type == "set_filters"
+        and a.params.get("severity") == "CRITICAL"
+        and a.params.get("status") == "unread"
+        for a in res_alerts_filter.suggested_actions
+    )
+
+    res_mon_filter = await svc.assist(
+        MetaAgentRequest(message="Filter telemetry for gemini-2.5-flash", route="/monitoring", client_state={"offline_mode": True}),
+        user_role="demo",
+    )
+    assert any(
+        a.action_type == "set_filters" and a.params.get("model") == "gemini-2.5-flash"
+        for a in res_mon_filter.suggested_actions
+    )
+
+    res_subtab = await svc.assist(
+        MetaAgentRequest(message="Open Ontology Evolution tab", route="/", client_state={"offline_mode": True}),
+        user_role="admin",
+    )
+    assert any(
+        a.action_type == "navigate" and a.params.get("route") == "/admin" and a.params.get("tab") == "evolution"
+        for a in res_subtab.suggested_actions
+    )
+
+    res_walk = await svc.assist(
+        MetaAgentRequest(message="Walk me through this page", route="/admin", client_state={"offline_mode": True}),
+        user_role="admin",
+    )
+    assert len(res_walk.walkthrough_steps) >= 3
+    assert any(a.action_type == "start_walkthrough" for a in res_walk.suggested_actions)
+
+    res_pii = await svc.assist(
+        MetaAgentRequest(message="Inspect PII for: Patient NPI 1234567893", route="/", client_state={"offline_mode": True}),
+        user_role="demo",
+    )
+    assert any(a.action_type == "inspect_pii" and "1234567893" in a.params.get("text", "") for a in res_pii.suggested_actions)
+
+    res_rec = await svc.assist(
+        MetaAgentRequest(message="Scan duplicate graph nodes", route="/admin", client_state={"offline_mode": True}),
+        user_role="admin",
+    )
+    assert any(a.action_type == "run_reconcile_scan" for a in res_rec.suggested_actions)
+
 
 @pytest.mark.asyncio
 async def test_meta_agent_endpoints_e2e_and_guardrails_toggle():

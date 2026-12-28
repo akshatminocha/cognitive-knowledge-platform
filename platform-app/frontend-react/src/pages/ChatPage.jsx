@@ -5,7 +5,7 @@ import {
   ArrowRightLeft, Globe, Wrench, UploadCloud, Download, CheckCircle2, AlertCircle, X, FileArchive, Plus, Table, Loader2 
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
-import { queryAgent, streamAgentQuery, getSkills, listSessions, getSession, deleteSession, exportUKA, importUKA, getActiveSchema } from '../api/client';
+import { queryAgent, streamAgentQuery, getSkills, listSessions, getSession, deleteSession, exportUKA, importUKA, getActiveSchema, consumeUiCommand } from '../api/client';
 import './ChatPage.css';
 
 export default function ChatPage() {
@@ -59,11 +59,23 @@ export default function ChatPage() {
       if (e?.detail?.schema) setActiveSchema(e.detail.schema);
     };
     const onNewChat = () => clearChat();
+    const applyChatCmd = (cmd) => {
+      if (!cmd) return;
+      if (cmd.model) setActiveModel(cmd.model);
+      if (cmd.skill) setActiveSkill(cmd.skill);
+      if (cmd.open_import_modal) setShowImportModal(true);
+    };
+    applyChatCmd(consumeUiCommand('/'));
+    const onUiCmd = (e) => {
+      if (e?.detail?.route === '/') applyChatCmd(e.detail);
+    };
     window.addEventListener('ckp:schema_changed', onSchemaChanged);
     window.addEventListener('ckp:new_chat', onNewChat);
+    window.addEventListener('ckp:ui_command', onUiCmd);
     return () => {
       window.removeEventListener('ckp:schema_changed', onSchemaChanged);
       window.removeEventListener('ckp:new_chat', onNewChat);
+      window.removeEventListener('ckp:ui_command', onUiCmd);
     };
   }, []);
   useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);

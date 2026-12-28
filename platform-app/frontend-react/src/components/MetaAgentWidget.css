@@ -214,10 +214,73 @@
   transition: all var(--transition-fast);
 }
 
-.meta-quick-btn:hover {
+.meta-quick-btn:hover:not(:disabled) {
   border-color: var(--glass-border-hover);
   background: var(--accent-subtle);
   color: var(--text-primary);
+}
+
+.meta-quick-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Interactive Walkthrough Stepper */
+.meta-walkthrough-card {
+  padding: 10px 14px;
+  background: linear-gradient(135deg, rgba(122, 82, 244, 0.16), rgba(0, 210, 255, 0.08));
+  border-bottom: 1px solid rgba(122, 82, 244, 0.25);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.meta-walkthrough-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.meta-walkthrough-badge {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--accent-secondary);
+}
+
+.meta-walkthrough-close {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 2px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.meta-walkthrough-close:hover {
+  color: var(--text-primary);
+}
+
+.meta-walkthrough-title {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.meta-walkthrough-desc {
+  font-size: 0.76rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  margin: 0;
+}
+
+.meta-walkthrough-nav {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
 }
 
 /* Action Feedback Banner */
