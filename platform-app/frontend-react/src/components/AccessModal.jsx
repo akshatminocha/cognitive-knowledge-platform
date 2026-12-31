@@ -8,8 +8,8 @@ import './AccessModal.css';
  *
  * Shown on app launch when no valid session token is found.
  * Provides two entry paths:
- *   1. "Evaluator / Recruiter" — pre-filled demo code (10 queries)
- *   2. "Admin Passcode"       — full admin access
+ *   1. "Evaluator / Recruiter" — requires a single-use, 10-min invite code
+ *   2. "Admin Passcode"       — full platform & invite management access
  */
 export default function AccessModal({ onAuthenticated }) {
   const [mode, setMode] = useState(null); // null | 'demo' | 'admin'
@@ -37,8 +37,8 @@ export default function AccessModal({ onAuthenticated }) {
     setError('');
     try {
       const result = await verifyAccess(passcode.trim());
-      // Store auth
-      storeAuth(result.token, result.role);
+      // Store auth + expiration timestamp
+      storeAuth(result.token, result.role, result.expires_at);
       onAuthenticated?.(result);
     } catch (err) {
       setError(err.message || 'Invalid passcode');
@@ -52,7 +52,7 @@ export default function AccessModal({ onAuthenticated }) {
   const selectMode = (m) => {
     setMode(m);
     setError('');
-    setPasscode(m === 'demo' ? 'ckp-demo' : '');
+    setPasscode('');
   };
 
   return (
@@ -69,11 +69,11 @@ export default function AccessModal({ onAuthenticated }) {
             <Shield size={40} strokeWidth={1.5} />
           </div>
           <h1 className="access-title">
-            <span className="gradient-text">CKP</span>
+            <span className="gradient-text">UKA / CKP</span>
           </h1>
           <p className="access-subtitle">Cognitive Knowledge Platform</p>
           <p className="access-desc">
-            Enterprise-grade agentic AI platform for knowledge graph intelligence
+            Enterprise agentic AI platform &amp; Universal Knowledge Artifact (.uka) runtime
           </p>
         </div>
 
@@ -83,8 +83,8 @@ export default function AccessModal({ onAuthenticated }) {
             <button className="access-mode-btn demo" onClick={() => selectMode('demo')}>
               <div className="mode-icon"><Eye size={22} /></div>
               <div className="mode-info">
-                <span className="mode-label">Evaluator / Recruiter</span>
-                <span className="mode-hint">Quick access with 10 query limit</span>
+                <span className="mode-label">Evaluator / Interviewer</span>
+                <span className="mode-hint">Single-use invite code • 10 min • 10 queries</span>
               </div>
               <Zap size={16} className="mode-arrow" />
             </button>
@@ -114,7 +114,7 @@ export default function AccessModal({ onAuthenticated }) {
 
             <div className="access-input-group">
               <label className="access-label">
-                {mode === 'demo' ? 'Demo Code' : 'Admin Passcode'}
+                {mode === 'demo' ? 'Evaluator Invite Code' : 'Admin Passcode'}
               </label>
               <div className="access-input-wrapper">
                 <input
@@ -123,7 +123,7 @@ export default function AccessModal({ onAuthenticated }) {
                   className="access-input"
                   value={passcode}
                   onChange={e => setPasscode(e.target.value)}
-                  placeholder={mode === 'demo' ? 'Pre-filled for you' : 'Enter admin passcode'}
+                  placeholder={mode === 'demo' ? 'Enter single-use passcode from host' : 'Enter admin passcode'}
                   autoComplete="off"
                 />
                 <button type="button" className="access-toggle-vis" onClick={() => setShowPass(!showPass)}>
@@ -149,7 +149,7 @@ export default function AccessModal({ onAuthenticated }) {
 
             {mode === 'demo' && (
               <p className="access-quota-note">
-                <Sparkles size={14} /> Limited to 10 AI queries per session
+                <Sparkles size={14} /> Single-use session: expires in 10 min, on logout, or tab close
               </p>
             )}
           </form>
@@ -159,7 +159,7 @@ export default function AccessModal({ onAuthenticated }) {
         <div className="access-footer">
           <span>Built by <strong>Akshat Minocha</strong></span>
           <span className="access-dot">•</span>
-          <span>v3.0.0</span>
+          <span>v4.0.0</span>
         </div>
       </div>
     </div>

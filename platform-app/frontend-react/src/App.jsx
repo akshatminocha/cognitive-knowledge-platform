@@ -9,7 +9,7 @@ import DiagnosticsPage from './pages/DiagnosticsPage';
 import MonitoringPage from './pages/MonitoringPage';
 import AdminPage from './pages/AdminPage';
 import AlertsPage from './pages/AlertsPage';
-import { isAuthenticated, clearAuth, getStoredRole, getQuota } from './api/client';
+import { isAuthenticated, clearAuth, getStoredExpiry, getQuota } from './api/client';
 import './App.css';
 
 export default function App() {
@@ -56,6 +56,8 @@ export default function App() {
         queries_used: result.queries_used || 0,
         queries_remaining: result.queries_remaining,
         query_limit: result.query_limit || 0,
+        expires_at: result.expires_at || getStoredExpiry(),
+        expires_in_seconds: result.expires_in_seconds,
       });
     }
   };

@@ -2,10 +2,15 @@ import { useState, useEffect } from 'react';
 import {
   Shield, Zap, GitBranch, Eye, EyeOff, Mail, Phone, CreditCard,
   Hash, Calendar, Globe, SlidersHorizontal, Timer, Database,
-  ArrowRightLeft, Boxes, CircleDot, Save, RotateCcw, Settings, Sparkles
+  ArrowRightLeft, Boxes, CircleDot, Save, RotateCcw, Settings, Sparkles,
+  KeyRound, Copy, Check, Trash2, Plus
 } from 'lucide-react';
 import ReconciliationPanel from '../components/ReconciliationPanel';
 import OntologyEvolutionPanel from '../components/OntologyEvolutionPanel';
+import {
+  consumeUiCommand, getAdminConfig, saveAdminConfig, inspectGuardrailsLive,
+  createInviteCode, listInviteCodes, revokeInviteCode, getStoredRole
+} from '../api/client';
 import './AdminPage.css';
 
 // ─── Default Guardrails Config ─────────────────────────────────────────────────
@@ -81,9 +86,11 @@ const TABS = [
   { id: 'ontology', label: 'Active Schema', icon: Boxes },
   { id: 'evolution', label: 'Ontology Evolution', icon: GitBranch },
   { id: 'reconciliation', label: 'Self-Healing Graph', icon: Sparkles },
+  { id: 'access', label: 'Access & Invites', icon: KeyRound },
 ];
 
 export default function AdminPage() {
+  const isAdmin = getStoredRole() === 'admin';
   const [activeTab, setActiveTab] = useState('guardrails');
   const [guardrails, setGuardrails] = useState(DEFAULT_GUARDRAILS);
   const [promptThreshold, setPromptThreshold] = useState(0.85);
@@ -95,6 +102,15 @@ export default function AdminPage() {
   const [ontology] = useState(DEFAULT_ONTOLOGY);
   const [hasChanges, setHasChanges] = useState(false);
 
+  // Ephemeral Interviewer Invite state (Admin-only)
+  const [invites, setInvites] = useState([]);
+  const [inviteLabel, setInviteLabel] = useState('Interviewer Demo');
+  const [inviteTtlMinutes, setInviteTtlMinutes] = useState(10);
+  const [inviteQueryLimit, setInviteQueryLimit] = useState(10);
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const [inviteError, setInviteError] = useState('');
+  const [copiedCode, setCopiedCode] = useState('');
+
   // Live PII & Policy Inspector state
   const [inspectText, setInspectText] = useState('Patient John Doe (email: john.doe@hospital.org, MRN: 987654) treated by Dr. Robert Vance (NPI: 1234567893, DEA: AB1234563).');
   const [inspectRole, setInspectRole] = useState('viewer');
@@ -102,8 +118,7 @@ export default function AdminPage() {
   const [inspectLoading, setInspectLoading] = useState(false);
 
   useEffect(() => {
-    fetch('/api/v2/admin/config')
-      .then(res => res.json())
+    getAdminConfig()
       .then(data => {
         if (data.guardrails) setGuardrails(data.guardrails);
         if (data.promptThreshold !== undefined) setPromptThreshold(data.promptThreshold);
@@ -114,6 +129,12 @@ export default function AdminPage() {
         if (data.gateway) setGateway(data.gateway);
       })
       .catch(err => console.error("Failed to load admin config:", err));
+
+    if (isAdmin) {
+      listInviteCodes()
+        .then(data => setInvites(data.invites || []))
+        .catch(() => {});
+    }
 
     const onGuardrailsUpdated = (e) => {
       const detail = e?.detail;
@@ -128,8 +149,21 @@ export default function AdminPage() {
         setActiveDomain(detail.active_domain);
       }
     };
+    const applyAdminCmd = (cmd) => {
+      if (!cmd) return;
+      if (cmd.tab) setActiveTab(cmd.tab);
+      if (cmd.domain) applyDomainPreset(cmd.domain);
+    };
+    applyAdminCmd(consumeUiCommand('/admin'));
+    const onUiCmd = (e) => {
+      if (e?.detail?.route === '/admin') applyAdminCmd(e.detail);
+    };
     window.addEventListener('ckp:guardrails_updated', onGuardrailsUpdated);
-    return () => window.removeEventListener('ckp:guardrails_updated', onGuardrailsUpdated);
+    window.addEventListener('ckp:ui_command', onUiCmd);
+    return () => {
+      window.removeEventListener('ckp:guardrails_updated', onGuardrailsUpdated);
+      window.removeEventListener('ckp:ui_command', onUiCmd);
+    };
   }, []);
 
   const applyDomainPreset = (preset) => {
@@ -164,16 +198,7 @@ export default function AdminPage() {
     if (!inspectText.trim()) return;
     setInspectLoading(true);
     try {
-      const res = await fetch('/api/v2/guardrails/inspect', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: inspectText,
-          domain: activeDomain,
-          user_role: inspectRole,
-        }),
-      });
-      const data = await res.json();
+      const data = await inspectGuardrailsLive(inspectText, activeDomain, inspectRole);
       setInspectResults(data);
     } catch (err) {
       console.error('Guardrail inspection failed:', err);
@@ -183,22 +208,52 @@ export default function AdminPage() {
   };
 
   const handleSave = () => {
-    fetch('/api/v2/admin/config', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        guardrails,
-        promptThreshold,
-        activeDomain,
-        enableZeroShotAudit,
-        zeroShotAuditThreshold: zeroShotThreshold,
-        strictComplianceMode,
-        gateway,
-      })
+    saveAdminConfig({
+      guardrails,
+      promptThreshold,
+      activeDomain,
+      enableZeroShotAudit,
+      zeroShotAuditThreshold: zeroShotThreshold,
+      strictComplianceMode,
+      gateway,
     })
-    .then(res => res.json())
-    .then(() => setHasChanges(false))
-    .catch(err => console.error("Failed to save admin config:", err));
+      .then(() => setHasChanges(false))
+      .catch(err => console.error("Failed to save admin config:", err));
+  };
+
+  const handleCreateInvite = async () => {
+    setInviteBusy(true);
+    setInviteError('');
+    try {
+      await createInviteCode({
+        label: inviteLabel,
+        ttl_seconds: Math.max(1, Number(inviteTtlMinutes) || 10) * 60,
+        max_uses: 1,
+        query_limit: Math.max(1, Number(inviteQueryLimit) || 10),
+      });
+      const data = await listInviteCodes();
+      setInvites(data.invites || []);
+    } catch (err) {
+      setInviteError(err.message || 'Failed to generate invite code');
+    } finally {
+      setInviteBusy(false);
+    }
+  };
+
+  const handleRevokeInvite = async (code) => {
+    try {
+      await revokeInviteCode(code);
+      const data = await listInviteCodes();
+      setInvites(data.invites || []);
+    } catch (err) {
+      setInviteError(err.message || 'Failed to revoke invite');
+    }
+  };
+
+  const handleCopyCode = (code) => {
+    navigator.clipboard?.writeText(code);
+    setCopiedCode(code);
+    setTimeout(() => setCopiedCode(''), 2000);
   };
 
   const handleReset = () => {
@@ -581,6 +636,117 @@ export default function AdminPage() {
 
       {/* ─── Tab 5: Self-Healing Knowledge Graph (Reconciliation) ──────── */}
       {activeTab === 'reconciliation' && <ReconciliationPanel />}
+
+      {/* ─── Tab 6: Access & Ephemeral Invites ─────────────────────────── */}
+      {activeTab === 'access' && (
+        <div className="admin-section">
+          <div className="admin-section-header">
+            <div className="admin-section-title">
+              <KeyRound size={20} color="var(--accent-primary)" />
+              <div>
+                <h3>Ephemeral Interviewer Access Codes</h3>
+                <span className="admin-section-desc">
+                  Generate single-use passcodes that auto-expire after 10 minutes or immediately on logout
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {!isAdmin ? (
+            <div className="glass-card invite-locked-card">
+              <KeyRound size={22} />
+              <p>Sign in with an Admin passcode to generate or revoke interviewer invite codes.</p>
+            </div>
+          ) : (
+            <>
+              <div className="glass-card invite-creator-card">
+                <div className="invite-form-grid">
+                  <div className="invite-field">
+                    <label>Recipient / Session Label</label>
+                    <input
+                      type="text"
+                      value={inviteLabel}
+                      onChange={e => setInviteLabel(e.target.value)}
+                      placeholder="e.g. Google System Design Interview"
+                    />
+                  </div>
+                  <div className="invite-field">
+                    <label>Auto-Expiry (Minutes)</label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="60"
+                      value={inviteTtlMinutes}
+                      onChange={e => setInviteTtlMinutes(e.target.value)}
+                    />
+                  </div>
+                  <div className="invite-field">
+                    <label>Query Cap</label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="50"
+                      value={inviteQueryLimit}
+                      onChange={e => setInviteQueryLimit(e.target.value)}
+                    />
+                  </div>
+                  <button
+                    className="btn btn-primary invite-gen-btn"
+                    onClick={handleCreateInvite}
+                    disabled={inviteBusy}
+                  >
+                    <Plus size={15} /> {inviteBusy ? 'Generating...' : 'Generate 1-Time Code'}
+                  </button>
+                </div>
+                {inviteError && <div className="invite-error">{inviteError}</div>}
+              </div>
+
+              <div className="invites-list">
+                {invites.length === 0 ? (
+                  <div className="glass-card invite-empty">
+                    No invite passcodes generated in this server session yet.
+                  </div>
+                ) : (
+                  invites.map(inv => (
+                    <div key={inv.code} className={`glass-card invite-row status-${inv.status}`}>
+                      <div className="invite-main">
+                        <code className="invite-code-pill">{inv.code}</code>
+                        <span className="invite-label-txt">{inv.label}</span>
+                        <span className={`invite-status-badge status-${inv.status}`}>{inv.status}</span>
+                      </div>
+                      <div className="invite-meta">
+                        <span>Uses: {inv.uses}/{inv.max_uses}</span>
+                        <span>Cap: {inv.query_limit} queries</span>
+                        <span>
+                          {inv.status === 'active'
+                            ? `Expires in ${Math.ceil(inv.expires_in_seconds / 60)}m`
+                            : 'Inactive'}
+                        </span>
+                        <button
+                          className="btn-icon-sm"
+                          onClick={() => handleCopyCode(inv.code)}
+                          title="Copy code"
+                        >
+                          {copiedCode === inv.code ? <Check size={14} /> : <Copy size={14} />}
+                        </button>
+                        {inv.status === 'active' && (
+                          <button
+                            className="btn-icon-sm danger"
+                            onClick={() => handleRevokeInvite(inv.code)}
+                            title="Revoke passcode"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      )}
 
       {/* ─── Save Bar ────────────────────────────────────────────────────── */}
       {hasChanges && (

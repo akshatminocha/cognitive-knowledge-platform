@@ -51,10 +51,10 @@ async def get_current_user(
         )
     auth_service = _get_auth_service(request)
     payload = auth_service.decode_token(credentials.credentials)
-    if payload is None:
+    if payload is None or not auth_service.is_session_active(payload.session_id):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired access token.",
+            detail="Invalid, revoked, or expired access token.",
             headers={"WWW-Authenticate": "Bearer"},
         )
     return payload

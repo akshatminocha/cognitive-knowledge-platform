@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { NavLink } from 'react-router-dom';
-import { MessageSquare, Upload, Library, Activity, Brain, ChevronLeft, ChevronRight, CheckCircle2, XCircle, Settings, BarChart3, LogOut, ShieldCheck, Eye, Bell } from 'lucide-react';
-import { getHealth, getSchemas, logoutSession, getStoredRole, getUnreadAlertsCount, getActiveSchema, setActiveSchemaState } from '../api/client';
+import { MessageSquare, Upload, Library, Activity, Brain, ChevronLeft, ChevronRight, CheckCircle2, XCircle, Settings, BarChart3, LogOut, ShieldCheck, Eye, Bell, Clock } from 'lucide-react';
+import { getHealth, getSchemas, logoutSession, getStoredRole, getStoredExpiry, clearAuth, getUnreadAlertsCount, getActiveSchema, setActiveSchemaState } from '../api/client';
 import MetaAgentWidget from './MetaAgentWidget';
 import './Layout.css';
 
@@ -21,6 +21,29 @@ export default function Layout({ children, quota, onLogout }) {
   const [schemas, setSchemas] = useState([]);
   const [activeSchema, setActiveSchema] = useState(getActiveSchema);
   const [unreadAlerts, setUnreadAlerts] = useState(0);
+  const [secondsLeft, setSecondsLeft] = useState(null);
+
+  const role = getStoredRole() || quota?.role || 'demo';
+  const isAdmin = role === 'admin';
+  const effectiveExpiresAt = quota?.expires_at || getStoredExpiry();
+
+  useEffect(() => {
+    if (!effectiveExpiresAt || isAdmin) {
+      setSecondsLeft(null);
+      return;
+    }
+    const updateCountdown = () => {
+      const remaining = Math.max(0, Math.floor(effectiveExpiresAt - Date.now() / 1000));
+      setSecondsLeft(remaining);
+      if (remaining <= 0) {
+        clearAuth();
+        onLogout?.();
+      }
+    };
+    updateCountdown();
+    const timer = setInterval(updateCountdown, 1000);
+    return () => clearInterval(timer);
+  }, [effectiveExpiresAt, isAdmin, onLogout]);
 
   useEffect(() => {
     getHealth().then(setHealth);
@@ -56,8 +79,13 @@ export default function Layout({ children, quota, onLogout }) {
   }, []);
 
   const isHealthy = health.status === 'healthy';
-  const role = getStoredRole() || quota?.role || 'demo';
-  const isAdmin = role === 'admin';
+
+  const formatCountdown = (secs) => {
+    if (secs === null || secs === undefined) return '';
+    const m = Math.floor(secs / 60);
+    const s = secs % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  };
 
   const handleLogout = async () => {
     await logoutSession();
@@ -89,6 +117,11 @@ export default function Layout({ children, quota, onLogout }) {
               {!isAdmin && quota && (
                 <span className="badge-quota">
                   {Math.max(0, (quota.query_limit || 10) - (quota.queries_used || 0))}/{quota.query_limit || 10}
+                </span>
+              )}
+              {!isAdmin && secondsLeft !== null && (
+                <span className="badge-ttl" title="Session auto-expiry countdown">
+                  <Clock size={11} /> {formatCountdown(secondsLeft)}
                 </span>
               )}
             </div>

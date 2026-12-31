@@ -10,27 +10,72 @@ const API_BASE = 'http://localhost:8000/api/v2';
 // ---------------------------------------------------------------------------
 // Token & Shared Workspace State helpers
 // ---------------------------------------------------------------------------
-const TOKEN_KEY  = 'ckp_access_token';
-const ROLE_KEY   = 'ckp_access_role';
-const SCHEMA_KEY = 'ckp_active_schema';
+const TOKEN_KEY   = 'ckp_access_token';
+const ROLE_KEY    = 'ckp_access_role';
+const EXPIRES_KEY = 'ckp_access_expires_at';
+const SCHEMA_KEY  = 'ckp_active_schema';
 
-export function getStoredToken()  { return sessionStorage.getItem(TOKEN_KEY); }
-export function getStoredRole()   { return sessionStorage.getItem(ROLE_KEY); }
+export function getStoredToken()   { return sessionStorage.getItem(TOKEN_KEY); }
+export function getStoredRole()    { return sessionStorage.getItem(ROLE_KEY); }
+export function getStoredExpiry()  {
+  const raw = sessionStorage.getItem(EXPIRES_KEY);
+  return raw ? parseFloat(raw) : null;
+}
 export function getActiveSchema() { return localStorage.getItem(SCHEMA_KEY) || 'healthtech'; }
 export function setActiveSchemaState(schema) {
   if (!schema) return;
   localStorage.setItem(SCHEMA_KEY, schema);
   window.dispatchEvent(new CustomEvent('ckp:schema_changed', { detail: { schema } }));
 }
-export function storeAuth(token, role) {
+
+const UI_CMD_KEY = 'ckp_pending_ui_command';
+export function dispatchUiCommand(command) {
+  if (!command) return;
+  const stamped = { ...command, _ts: Date.now() };
+  sessionStorage.setItem(UI_CMD_KEY, JSON.stringify(stamped));
+  window.dispatchEvent(new CustomEvent('ckp:ui_command', { detail: stamped }));
+}
+
+export function consumeUiCommand(expectedRoute) {
+  try {
+    const raw = sessionStorage.getItem(UI_CMD_KEY);
+    if (!raw) return null;
+    const cmd = JSON.parse(raw);
+    if (cmd.route && cmd.route !== expectedRoute) return null;
+    if (Date.now() - (cmd._ts || 0) > 15000) {
+      sessionStorage.removeItem(UI_CMD_KEY);
+      return null;
+    }
+    sessionStorage.removeItem(UI_CMD_KEY);
+    return cmd;
+  } catch {
+    return null;
+  }
+}
+export function storeAuth(token, role, expiresAt = null) {
   sessionStorage.setItem(TOKEN_KEY, token);
   sessionStorage.setItem(ROLE_KEY, role);
+  if (expiresAt) {
+    sessionStorage.setItem(EXPIRES_KEY, String(expiresAt));
+  } else {
+    sessionStorage.removeItem(EXPIRES_KEY);
+  }
 }
 export function clearAuth() {
   sessionStorage.removeItem(TOKEN_KEY);
   sessionStorage.removeItem(ROLE_KEY);
+  sessionStorage.removeItem(EXPIRES_KEY);
 }
-export function isAuthenticated() { return !!getStoredToken(); }
+export function isAuthenticated() {
+  const token = getStoredToken();
+  if (!token) return false;
+  const expiresAt = getStoredExpiry();
+  if (expiresAt && Date.now() / 1000 >= expiresAt) {
+    clearAuth();
+    return false;
+  }
+  return true;
+}
 
 // ---------------------------------------------------------------------------
 // Core fetch wrapper (auto-attaches JWT)
@@ -42,8 +87,8 @@ async function fetchJSON(url, options = {}) {
     headers['Authorization'] = `Bearer ${token}`;
   }
   const res = await fetch(url, { ...options, headers });
-  if (res.status === 401 || res.status === 403) {
-    // Token expired or invalid — clear auth and force re-login
+  if (res.status === 401) {
+    // Token missing, revoked, or expired — clear auth and return to login gate
     clearAuth();
     window.dispatchEvent(new CustomEvent('ckp:auth_expired'));
   }
@@ -53,6 +98,33 @@ async function fetchJSON(url, options = {}) {
     throw new Error(msg);
   }
   return res.json();
+}
+
+async function downloadAuthenticatedFile(url, fallbackFilename) {
+  const token = getStoredToken();
+  const headers = {};
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  const res = await fetch(url, { headers });
+  if (res.status === 401) {
+    clearAuth();
+    window.dispatchEvent(new CustomEvent('ckp:auth_expired'));
+    throw new Error('Authentication expired');
+  }
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+  }
+  const blob = await res.blob();
+  const disposition = res.headers.get('content-disposition') || '';
+  const match = disposition.match(/filename="?([^"]+)"?/i);
+  const filename = match?.[1] || fallbackFilename;
+  const objectUrl = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = objectUrl;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(objectUrl);
 }
 
 // ---------------------------------------------------------------------------
@@ -74,6 +146,39 @@ export async function logoutSession() {
     await fetchJSON(`${API_BASE}/auth/logout`, { method: 'POST' });
   } catch { /* swallow — we clear client-side anyway */ }
   clearAuth();
+}
+
+export async function createInviteCode({
+  label = 'Interviewer Demo',
+  ttl_seconds = 600,
+  max_uses = 1,
+  query_limit = 10,
+} = {}) {
+  return fetchJSON(`${API_BASE}/auth/invites`, {
+    method: 'POST',
+    body: JSON.stringify({ label, ttl_seconds, max_uses, query_limit }),
+  });
+}
+
+export async function listInviteCodes() {
+  return fetchJSON(`${API_BASE}/auth/invites`);
+}
+
+export async function revokeInviteCode(code) {
+  return fetchJSON(`${API_BASE}/auth/invites/${encodeURIComponent(code)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function getAdminConfig() {
+  return fetchJSON(`${API_BASE}/admin/config`);
+}
+
+export async function saveAdminConfig(configPayload) {
+  return fetchJSON(`${API_BASE}/admin/config`, {
+    method: 'POST',
+    body: JSON.stringify(configPayload),
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -110,7 +215,7 @@ export async function streamAgentQuery(
     }),
   });
 
-  if (res.status === 401 || res.status === 403) {
+  if (res.status === 401) {
     clearAuth();
     window.dispatchEvent(new CustomEvent('ckp:auth_expired'));
     throw new Error('Authentication required');
@@ -233,7 +338,10 @@ export async function deleteSession(sessionId) {
 }
 
 export async function exportUKA(sessionId) {
-  window.open(`${API_BASE}/sessions/${sessionId}/export?format=zip`, '_blank');
+  return downloadAuthenticatedFile(
+    `${API_BASE}/sessions/${encodeURIComponent(sessionId)}/export?format=zip`,
+    `${sessionId}.uka`,
+  );
 }
 
 export async function importUKA(file, sessionId = null) {
@@ -276,8 +384,12 @@ export async function getMonitoringSummary() {
   return fetchJSON(`${API_BASE}/monitoring/summary`);
 }
 
-export function exportMonitoring(format = 'csv') {
-  window.open(`${API_BASE}/monitoring/export?format=${format}`, '_blank');
+export async function exportMonitoring(format = 'csv') {
+  const ext = format === 'excel' || format === 'xlsx' || format === 'xls' ? 'xls' : 'csv';
+  return downloadAuthenticatedFile(
+    `${API_BASE}/monitoring/export?format=${encodeURIComponent(format)}`,
+    `llm_audit_logs.${ext}`,
+  );
 }
 
 // Crawler APIs
@@ -485,6 +597,13 @@ export async function toggleGuardrailsRuntime(updates = {}) {
   return fetchJSON(`${API_BASE}/meta-agent/guardrails/toggle`, {
     method: 'POST',
     body: JSON.stringify(updates),
+  });
+}
+
+export async function inspectGuardrailsLive(text, domain = 'healthtech', userRole = 'viewer') {
+  return fetchJSON(`${API_BASE}/guardrails/inspect`, {
+    method: 'POST',
+    body: JSON.stringify({ text, domain, user_role: userRole }),
   });
 }
 

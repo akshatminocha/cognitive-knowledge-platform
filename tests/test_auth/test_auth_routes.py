@@ -64,7 +64,7 @@ async def test_auth_verify_failure():
     ) as client:
         res = await client.post("/api/v2/auth/verify", json={"passcode": "wrong-code"})
         assert res.status_code == 401
-        assert "Invalid passcode" in res.json()["detail"]
+        assert "Invalid, used, or expired passcode" in res.json()["detail"]
 
 
 @pytest.mark.asyncio
@@ -93,6 +93,94 @@ async def test_auth_quota_and_logout():
         res_logout = await client.post("/api/v2/auth/logout", headers=headers)
         assert res_logout.status_code == 200
         assert res_logout.json()["status"] == "logged_out"
+
+        # 5. Revoked token must now be rejected (401) across all protected routes
+        assert (await client.get("/api/v2/auth/quota", headers=headers)).status_code == 401
+        assert (await client.get("/api/v2/diagnostics", headers=headers)).status_code == 401
+        assert (await client.get("/api/v2/admin/config", headers=headers)).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_single_use_invite_routes_and_strict_lockdown():
+    """Test creating, using, exhausting, and revoking interviewer invites + RBAC + brute force."""
+    app.state.auth_service = AuthService(allow_static_demo=False)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+    ) as client:
+        # 1. Static demo rejected when allow_static_demo=False
+        assert (await client.post("/api/v2/auth/verify", json={"passcode": DEMO_CODE})).status_code == 401
+
+        # 2. Unauthenticated callers blocked across previously open routes
+        for method, path in [
+            ("GET", "/api/v2/sessions"),
+            ("GET", "/api/v2/diagnostics"),
+            ("GET", "/api/v2/admin/config"),
+            ("GET", "/api/v2/monitoring/summary"),
+            ("GET", "/api/v2/crawler/status"),
+            ("POST", "/api/v2/skills/create"),
+            ("POST", "/api/v2/prompts/create"),
+            ("POST", "/api/v2/guardrails/inspect"),
+            ("POST", "/api/v2/auth/invites"),
+        ]:
+            resp = await client.request(method, path)
+            assert resp.status_code == 401, f"{method} {path} should require auth"
+
+        # 3. Admin creates a single-use 10-minute interviewer code
+        admin_tok = (await client.post("/api/v2/auth/verify", json={"passcode": ADMIN_KEY})).json()["token"]
+        admin_headers = {"Authorization": f"Bearer {admin_tok}"}
+
+        inv_res = await client.post(
+            "/api/v2/auth/invites",
+            json={"label": "Anthropic Demo", "ttl_seconds": 600, "max_uses": 1, "query_limit": 10},
+            headers=admin_headers,
+        )
+        assert inv_res.status_code == 200
+        invite_code = inv_res.json()["code"]
+        assert inv_res.json()["expires_in_seconds"] <= 600
+
+        # 4. Interviewer redeems invite once -> 200 OK
+        login1 = await client.post("/api/v2/auth/verify", json={"passcode": invite_code})
+        assert login1.status_code == 200
+        demo_data = login1.json()
+        assert demo_data["role"] == "demo"
+        assert demo_data["expires_in_seconds"] <= 600
+        demo_headers = {"Authorization": f"Bearer {demo_data['token']}"}
+
+        # 5. Same invite code CANNOT be reused by a second tab/person -> 401
+        login2 = await client.post("/api/v2/auth/verify", json={"passcode": invite_code})
+        assert login2.status_code == 401
+
+        # 6. Demo user cannot create/list/revoke invites -> 403
+        assert (
+            await client.post("/api/v2/auth/invites", json={"label": "Hacked"}, headers=demo_headers)
+        ).status_code == 403
+        assert (await client.get("/api/v2/auth/invites", headers=demo_headers)).status_code == 403
+
+        # 7. Admin sees invite status as 'used' and can create+revoke another
+        list_res = await client.get("/api/v2/auth/invites", headers=admin_headers)
+        assert list_res.status_code == 200
+        assert any(i["code"] == invite_code and i["status"] == "used" for i in list_res.json()["invites"])
+
+        inv2 = (await client.post("/api/v2/auth/invites", json={"label": "Revoke Test"}, headers=admin_headers)).json()["code"]
+        assert (await client.delete(f"/api/v2/auth/invites/{inv2}", headers=admin_headers)).status_code == 200
+        assert (await client.post("/api/v2/auth/verify", json={"passcode": inv2})).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_auth_bruteforce_rate_limit():
+    """Repeated failed passcode attempts trigger 429 rate limiting."""
+    from backend.auth.service import AUTH_RATE_LIMIT_MAX_FAILS
+    app.state.auth_service = AuthService()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+    ) as client:
+        for _ in range(AUTH_RATE_LIMIT_MAX_FAILS):
+            r = await client.post("/api/v2/auth/verify", json={"passcode": "bad-guess"})
+            assert r.status_code == 401
+        r_blocked = await client.post("/api/v2/auth/verify", json={"passcode": ADMIN_KEY})
+        assert r_blocked.status_code == 429
 
 
 @pytest.mark.asyncio

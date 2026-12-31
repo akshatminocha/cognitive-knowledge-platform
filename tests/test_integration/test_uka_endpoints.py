@@ -13,6 +13,7 @@ import httpx
 import pytest
 
 from backend.main import app
+from backend.auth.service import AuthService, ADMIN_KEY
 from agent_harness.context_engine import ContextEngine, CanonicalMessage, Role
 
 
@@ -55,12 +56,19 @@ async def test_uka_export_and_import_endpoints(tmp_path):
             )
         )
 
+        if not hasattr(app.state, "auth_service") or app.state.auth_service is None:
+            app.state.auth_service = AuthService()
+
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app),
             base_url="http://test",
         ) as client:
+            auth_res = await client.post("/api/v2/auth/verify", json={"passcode": ADMIN_KEY})
+            assert auth_res.status_code == 200
+            headers = {"Authorization": f"Bearer {auth_res.json()['token']}"}
+
             # 1. Test GET /api/v2/sessions/{session_id}/export/uka
-            res_export = await client.get(f"/api/v2/sessions/{test_session_id}/export/uka")
+            res_export = await client.get(f"/api/v2/sessions/{test_session_id}/export/uka", headers=headers)
             assert res_export.status_code == 200
             assert "application/x-uka+zip" in res_export.headers.get("content-type", "")
             
@@ -98,7 +106,7 @@ async def test_uka_export_and_import_endpoints(tmp_path):
             data = {
                 "session_id": new_session_id,
             }
-            res_import = await client.post("/api/v2/uka/import", files=files, data=data)
+            res_import = await client.post("/api/v2/uka/import", files=files, data=data, headers=headers)
             assert res_import.status_code == 200
             import_json = res_import.json()
             assert import_json["status"] == "success"
@@ -126,7 +134,7 @@ async def test_uka_export_and_import_endpoints(tmp_path):
             files_tampered = {
                 "file": ("tampered.uka", tampered_bytes, "application/x-uka+zip"),
             }
-            res_tampered = await client.post("/api/v2/uka/import", files=files_tampered, data={"session_id": "tampered-sess"})
+            res_tampered = await client.post("/api/v2/uka/import", files=files_tampered, data={"session_id": "tampered-sess"}, headers=headers)
             assert res_tampered.status_code == 400
             assert "integrity verification failed" in res_tampered.json()["detail"].lower()
     finally:

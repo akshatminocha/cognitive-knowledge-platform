@@ -253,6 +253,19 @@
   color: #00D2FF;
   letter-spacing: 0.03em;
 }
+.badge-ttl {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 7px;
+  border-radius: 20px;
+  background: rgba(245, 158, 11, 0.14);
+  color: #FBBF24;
+  border: 1px solid rgba(245, 158, 11, 0.25);
+}
 
 /* ===== LOGOUT BUTTON ===== */
 .sidebar-logout {

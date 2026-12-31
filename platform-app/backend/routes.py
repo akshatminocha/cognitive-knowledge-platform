@@ -144,26 +144,42 @@ class AuthVerifyRequest(BaseModel):
     passcode: str = Field(description="Admin key or demo code")
 
 
+class AuthInviteCreateRequest(BaseModel):
+    """Admin request to generate a single-use / time-boxed evaluator passcode."""
+    label: str = Field(default="Interviewer Demo", description="Identifier for who received this code")
+    ttl_seconds: int = Field(default=600, ge=60, le=86400, description="Code & session validity window (seconds)")
+    max_uses: int = Field(default=1, ge=1, le=20, description="Maximum redemptions allowed (1 = single-use)")
+    query_limit: int = Field(default=10, ge=1, le=100, description="Maximum AI queries permitted")
+
+
 @router.post("/auth/verify")
 async def verify_access(body: AuthVerifyRequest, request: Request):
     """
-    Verify a passcode and issue a signed JWT access token.
-    Returns the token, role, and quota info.
+    Verify a passcode or ephemeral invite and issue a signed JWT access token.
+    Applies brute-force throttling and atomically consumes single-use invites.
     """
     auth: AuthService = getattr(request.app.state, "auth_service", None)
     if not auth:
         raise HTTPException(status_code=503, detail="Auth service not initialized")
 
-    role = auth.verify_passcode(body.passcode)
-    if role is None:
+    client_ip = request.client.host if request.client else "unknown"
+    if auth.is_rate_limited(client_ip):
         raise HTTPException(
-            status_code=401,
-            detail="Invalid passcode. Please try again.",
+            status_code=429,
+            detail="Too many failed passcode attempts. Please try again later.",
         )
 
     session_id = str(uuid.uuid4())
-    token = auth.issue_token(role, session_id)
-    quota = auth.get_quota_info(session_id)
+    result = auth.authenticate_passcode(body.passcode, session_id)
+    if result is None:
+        auth.record_failed_attempt(client_ip)
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid, used, or expired passcode. Please request a fresh code.",
+        )
+
+    auth.clear_failed_attempts(client_ip)
+    token, role, quota = result
 
     return {
         "token": token,
@@ -171,6 +187,61 @@ async def verify_access(body: AuthVerifyRequest, request: Request):
         "session_id": session_id,
         **quota,
     }
+
+
+@router.post("/auth/invites")
+async def create_invite(
+    body: AuthInviteCreateRequest,
+    request: Request,
+    user: TokenPayload = Depends(require_admin),
+):
+    """Generate a single-use, 10-minute auto-expiring interviewer passcode (Admin only)."""
+    auth: AuthService = getattr(request.app.state, "auth_service", None)
+    if not auth:
+        raise HTTPException(status_code=503, detail="Auth service not initialized")
+    inv = auth.create_invite(
+        label=body.label,
+        ttl_seconds=body.ttl_seconds,
+        max_uses=body.max_uses,
+        query_limit=body.query_limit,
+    )
+    return {
+        "code": inv.code,
+        "label": inv.label,
+        "status": inv.status(),
+        "max_uses": inv.max_uses,
+        "query_limit": inv.query_limit,
+        "expires_at": inv.expires_at,
+        "expires_in_seconds": max(0, int(inv.expires_at - inv.created_at)),
+    }
+
+
+@router.get("/auth/invites")
+async def list_invites(
+    request: Request,
+    user: TokenPayload = Depends(require_admin),
+):
+    """List all generated evaluator invite passcodes and their status (Admin only)."""
+    auth: AuthService = getattr(request.app.state, "auth_service", None)
+    if not auth:
+        raise HTTPException(status_code=503, detail="Auth service not initialized")
+    return {"invites": auth.list_invites()}
+
+
+@router.delete("/auth/invites/{code}")
+async def revoke_invite(
+    code: str,
+    request: Request,
+    user: TokenPayload = Depends(require_admin),
+):
+    """Immediately revoke an evaluator invite passcode (Admin only)."""
+    auth: AuthService = getattr(request.app.state, "auth_service", None)
+    if not auth:
+        raise HTTPException(status_code=503, detail="Auth service not initialized")
+    revoked = auth.revoke_invite(code)
+    if not revoked:
+        raise HTTPException(status_code=404, detail="Invite not found or already revoked")
+    return {"status": "revoked", "code": code}
 
 
 @router.get("/auth/quota")
@@ -527,14 +598,14 @@ async def stream_query_endpoint(request_body: QueryRequest, request: Request, us
 
 
 @router.get("/sessions")
-async def list_sessions(request: Request):
+async def list_sessions(request: Request, user: TokenPayload = Depends(get_current_user)):
     """List all active conversation sessions."""
     ctx = request.app.state.context_engine
     return {"sessions": ctx.list_sessions()}
 
 
 @router.get("/sessions/{session_id}")
-async def get_session(session_id: str, request: Request):
+async def get_session(session_id: str, request: Request, user: TokenPayload = Depends(get_current_user)):
     """Get all messages for a specific session, ensuring metadata and sources are preserved."""
     ctx = request.app.state.context_engine
     raw_messages = ctx.export_session(session_id)
@@ -566,7 +637,7 @@ async def get_session(session_id: str, request: Request):
 
 
 @router.delete("/sessions/{session_id}")
-async def clear_session(session_id: str, request: Request):
+async def clear_session(session_id: str, request: Request, user: TokenPayload = Depends(get_current_user)):
     """Clear a specific conversation session."""
     ctx = request.app.state.context_engine
     ctx.clear_session(session_id)
@@ -575,7 +646,12 @@ async def clear_session(session_id: str, request: Request):
 
 @router.get("/sessions/{session_id}/export")
 @router.get("/sessions/{session_id}/export/uka")
-async def export_session(session_id: str, request: Request, format: str = "zip"):
+async def export_session(
+    session_id: str,
+    request: Request,
+    format: str = "zip",
+    user: TokenPayload = Depends(get_current_user),
+):
     """
     Export a session as a Universal Knowledge Artifact (UKA).
     Supports format='zip' (.uka container) and format='json'.
@@ -615,6 +691,7 @@ async def import_uka_bundle(
     request: Request,
     file: UploadFile = File(...),
     session_id: Optional[str] = Form(None),
+    user: TokenPayload = Depends(get_current_user),
 ):
     """
     Import and rehydrate a Universal Knowledge Artifact (.uka) bundle.
@@ -716,7 +793,7 @@ async def ingest_file(
 
 
 @router.get("/ingest/sources")
-async def list_ingested_sources(request: Request):
+async def list_ingested_sources(request: Request, user: TokenPayload = Depends(get_current_user)):
     """List all ingested data sources."""
     sources = []
 
@@ -763,7 +840,7 @@ async def list_ingested_sources(request: Request):
 # Schema Management Endpoints
 # ---------------------------------------------------------------------------
 @router.get("/schemas", response_model=SchemaListResponse)
-async def list_schemas(request: Request):
+async def list_schemas(request: Request, user: TokenPayload = Depends(get_current_user)):
     """List all available domain schemas."""
     manager = request.app.state.ontology_manager
     schemas = manager.list_available()
@@ -774,7 +851,7 @@ async def list_schemas(request: Request):
 
 
 @router.get("/schemas/{schema_name}")
-async def get_schema(schema_name: str, request: Request):
+async def get_schema(schema_name: str, request: Request, user: TokenPayload = Depends(get_current_user)):
     """Get the full schema definition for a domain."""
     manager = request.app.state.ontology_manager
     try:
@@ -785,7 +862,7 @@ async def get_schema(schema_name: str, request: Request):
 
 
 @router.get("/schemas/{schema_name}/prompt")
-async def get_schema_prompt(schema_name: str, request: Request):
+async def get_schema_prompt(schema_name: str, request: Request, user: TokenPayload = Depends(get_current_user)):
     """Get the LLM-ready schema prompt for a domain."""
     manager = request.app.state.ontology_manager
     try:
@@ -799,7 +876,7 @@ async def get_schema_prompt(schema_name: str, request: Request):
 # Diagnostics Endpoints
 # ---------------------------------------------------------------------------
 @router.get("/diagnostics", response_model=DiagnosticsResponse)
-async def get_diagnostics(request: Request):
+async def get_diagnostics(request: Request, user: TokenPayload = Depends(get_current_user)):
     """Get system diagnostics and health info."""
     guardrail_engine = getattr(request.app.state, "guardrails", None)
     gateway_client = getattr(request.app.state, "gateway", None)
@@ -815,7 +892,7 @@ async def get_diagnostics(request: Request):
 
 
 @router.get("/diagnostics/guardrails")
-async def get_guardrail_diagnostics(request: Request):
+async def get_guardrail_diagnostics(request: Request, user: TokenPayload = Depends(get_current_user)):
     """Get detailed guardrail configuration and stats."""
     guardrail_engine = getattr(request.app.state, "guardrails", None)
     if guardrail_engine:
@@ -830,7 +907,11 @@ class GuardrailInspectRequest(BaseModel):
 
 
 @router.post("/guardrails/inspect")
-async def inspect_guardrail_text(request: Request, body: GuardrailInspectRequest):
+async def inspect_guardrail_text(
+    request: Request,
+    body: GuardrailInspectRequest,
+    user: TokenPayload = Depends(get_current_user),
+):
     """
     Live PII/PHI & Policy Inspection endpoint for the Admin Governance Hub.
     Analyzes input text, detects entities across Presidio, Regex, and Zero-Shot LLM,
@@ -885,7 +966,7 @@ import os
 ADMIN_CONFIG_PATH = "data/admin_config.json"
 
 @router.get("/admin/config")
-async def get_admin_config():
+async def get_admin_config(user: TokenPayload = Depends(get_current_user)):
     """Get saved admin dashboard configuration."""
     if os.path.exists(ADMIN_CONFIG_PATH):
         try:
@@ -918,14 +999,14 @@ class SkillCreateRequest(BaseModel):
 
 
 @router.get("/skills")
-async def list_skills(request: Request):
+async def list_skills(request: Request, user: TokenPayload = Depends(get_current_user)):
     """List all available agent skills in the library."""
     registry = request.app.state.skill_registry
     return {"skills": registry.list_all(), "status": "success"}
 
 
 @router.get("/skills/{skill_name}")
-async def get_skill(skill_name: str, request: Request):
+async def get_skill(skill_name: str, request: Request, user: TokenPayload = Depends(get_current_user)):
     """Get the full definition of a specific skill."""
     registry = request.app.state.skill_registry
     try:
@@ -936,7 +1017,7 @@ async def get_skill(skill_name: str, request: Request):
 
 
 @router.post("/skills/create")
-async def create_skill(create_request: SkillCreateRequest):
+async def create_skill(create_request: SkillCreateRequest, user: TokenPayload = Depends(enforce_quota)):
     """
     Create a new agent skill from a natural language description.
     """
@@ -962,14 +1043,14 @@ class PromptCreateRequest(BaseModel):
 
 
 @router.get("/prompts")
-async def list_prompts(request: Request):
+async def list_prompts(request: Request, user: TokenPayload = Depends(get_current_user)):
     """List all available prompt templates in the library."""
     registry = request.app.state.prompt_registry
     return {"prompts": registry.list_all(), "status": "success"}
 
 
 @router.get("/prompts/{template_name}")
-async def get_prompt(template_name: str, request: Request):
+async def get_prompt(template_name: str, request: Request, user: TokenPayload = Depends(get_current_user)):
     """Get the full definition of a specific prompt template."""
     registry = request.app.state.prompt_registry
     try:
@@ -980,7 +1061,7 @@ async def get_prompt(template_name: str, request: Request):
 
 
 @router.post("/prompts/create")
-async def create_prompt(create_request: PromptCreateRequest):
+async def create_prompt(create_request: PromptCreateRequest, user: TokenPayload = Depends(enforce_quota)):
     """
     Create a new prompt template from a natural language description.
     """
@@ -1007,6 +1088,7 @@ async def get_monitoring_logs(
     model: Optional[str] = None,
     smart_routed: Optional[bool] = None,
     search: Optional[str] = None,
+    user: TokenPayload = Depends(get_current_user),
 ):
     """
     Get paginated, filterable LLM audit telemetry logs.
@@ -1022,7 +1104,7 @@ async def get_monitoring_logs(
 
 
 @router.get("/monitoring/summary")
-async def get_monitoring_summary(request: Request):
+async def get_monitoring_summary(request: Request, user: TokenPayload = Depends(get_current_user)):
     """
     Get aggregated observability KPIs, spend analytics, and AI Economics savings.
     """
@@ -1034,6 +1116,7 @@ async def get_monitoring_summary(request: Request):
 async def export_monitoring_logs(
     request: Request,
     format: str = "csv",
+    user: TokenPayload = Depends(get_current_user),
 ):
     """
     Export audit logs in CSV or Excel XML format for finance and compliance audits.
@@ -1061,7 +1144,7 @@ async def export_monitoring_logs(
 # Autonomous Data Crawler Endpoints
 # ---------------------------------------------------------------------------
 @router.get("/crawler/status")
-async def get_crawler_status(request: Request):
+async def get_crawler_status(request: Request, user: TokenPayload = Depends(get_current_user)):
     """Get live status of the autonomous background crawler and connectors."""
     crawler = getattr(request.app.state, "crawler", None)
     if not crawler:
@@ -1099,7 +1182,7 @@ async def toggle_crawler(request: Request, body: CrawlerToggleRequest = CrawlerT
 
 
 @router.get("/crawler/logs")
-async def get_crawler_logs(request: Request, limit: int = 50):
+async def get_crawler_logs(request: Request, limit: int = 50, user: TokenPayload = Depends(get_current_user)):
     """Retrieve recent autonomous crawler ingestion activity logs."""
     crawler = getattr(request.app.state, "crawler", None)
     if not crawler:

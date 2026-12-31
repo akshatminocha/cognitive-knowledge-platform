@@ -14,6 +14,7 @@ import pytest
 
 from backend.main import app
 from backend.crawler.service import CrawlerService
+from backend.auth.service import AuthService, ADMIN_KEY
 
 
 @pytest.fixture
@@ -31,7 +32,6 @@ async def test_crawler_endpoints(tmp_path):
         app.state.crawler = CrawlerService(watch_dir=watch_dir)
 
     if not hasattr(app.state, "auth_service") or app.state.auth_service is None:
-        from backend.auth.service import AuthService
         app.state.auth_service = AuthService()
 
     async with httpx.AsyncClient(
@@ -39,13 +39,13 @@ async def test_crawler_endpoints(tmp_path):
         base_url="http://test",
     ) as client:
         # Obtain admin token
-        auth_res = await client.post("/api/v2/auth/verify", json={"passcode": "ckp-admin-2025"})
+        auth_res = await client.post("/api/v2/auth/verify", json={"passcode": ADMIN_KEY})
         assert auth_res.status_code == 200
         admin_token = auth_res.json()["token"]
         auth_headers = {"Authorization": f"Bearer {admin_token}"}
 
         # 1. GET /api/v2/crawler/status
-        res_status = await client.get("/api/v2/crawler/status")
+        res_status = await client.get("/api/v2/crawler/status", headers=auth_headers)
         assert res_status.status_code == 200
         data = res_status.json()
         assert "status" in data
@@ -78,7 +78,7 @@ async def test_crawler_endpoints(tmp_path):
         assert webhook_data["status"] == "pending"
 
         # 5. GET /api/v2/crawler/logs
-        res_logs = await client.get("/api/v2/crawler/logs?limit=10")
+        res_logs = await client.get("/api/v2/crawler/logs?limit=10", headers=auth_headers)
         assert res_logs.status_code == 200
         logs_data = res_logs.json()
         assert "logs" in logs_data
