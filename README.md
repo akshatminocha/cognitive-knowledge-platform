@@ -4,7 +4,21 @@ An enterprise-grade cognitive knowledge intelligence platform that transforms un
 
 ---
 
-## What's New in v3
+## What's New in v4
+
+- **Autonomous Data Crawler Agent (`platform-app/backend/crawler/`):** 24/7 filesystem watchdog (`DirectoryWatcher`) monitoring `data/incoming/`, domain & integrity filtering (`DomainFilter`, `FileIntegrityGate`), multi-cloud/webhook connectors (`POST /api/v2/crawler/webhook`), async ingestion queue, and live UI crawler feed in `IngestPage.jsx`.
+- **Enterprise Access Gate & Ephemeral Evaluator Invites (`platform-app/backend/auth/`):** Role-based passcode gate (`UKA_ADMIN_KEY` defaulting to `uka-admin-2026`, `UKA_DEMO_CODE` fallback, and single-use 10-minute auto-expiring interviewer invite passcodes via `/api/v2/auth/invites`), signed HS256 JWT tokens with brute-force throttling, strict server-side `is_session_active` revocation across all protected routes (`get_current_user`, `require_admin`, `enforce_quota`), 10-query evaluator rate limit, and glassmorphic `AccessModal` + sidebar quota & `MM:SS` countdown badge.
+- **Self-Healing Knowledge Agent (`packages/agent-harness/agent_harness/reconciler.py`):** Multi-metric duplicate entity detector (Levenshtein, Jaro-Winkler, vector cosine), atomic Cypher node merge & edge redirection, Qdrant payload sync, SQLite audit log with 1-click rollback, and Admin Hub review panel.
+- **Proactive Alerting Agent & Standing Goals (`platform-app/backend/alerts/`):** Persistent SQLite `standing_rules` & `alert_history` registry evaluating property thresholds and Cypher graph patterns during ingestion/crawler intake, async webhooks, and dedicated `AlertsPage.jsx` with unread count badge.
+- **Dynamic Ontology Evolution Agent (`packages/ontology-engine/ontology_engine/evolution.py`):** Captures unrecognized entity/relation candidates, clusters concepts semantically, synthesizes Palantir-compliant YAML proposals with graph impact scores, and provides visual YAML diffs with 1-click hot-reload approval in `AdminPage.jsx`.
+- **UKA Browser Web Extension (Manifest V3) (`extensions/uka-web-extension/`):** Zero-dependency Chrome/Chromium extension built on native `CompressionStream`/`DecompressionStream` (`deflate-raw`) and CRC32 to clip standard web pages, selection text (for canvas apps like Google Docs), and ChatGPT/Claude.ai conversation turns into SHA-256 verified `.uka` bundles, sync via `/api/v2/uka/import`, and bridge context back into Claude.ai, ChatGPT, Gemini, Claude Code, Codex, or Cursor (via 1-click prompt injection, clipboard context packets, `.zip` alias exports, and agent read instructions).
+- **Robust PII Masking & PEP-PDP Governance (`packages/guardrails/`):** CMS NPI Luhn & DEA checksum validators, HealthTech & FinTech domain recognizers with full offline regex parity, async Zero-Shot LLM auditor (800ms circuit breaker), `COMMON_MEDICATIONS` & `phonenumbers` false-positive suppression, salted encrypted `TokenMap` with RBAC unmasking/TTL, `PolicyDecisionPoint` (+ optional OPA webhook bridge), and Live PII Inspector in `AdminPage.jsx`.
+- **UKA Meta Agent Widget (`platform-app/frontend-react/src/components/MetaAgentWidget.jsx`, `platform-app/backend/meta_agent.py`):** Floating dark-glassmorphic assistant with structured LLM/deterministic natural-language-to-action planning—delivering guided interactive page walkthroughs, sub-tab switching (`Admin`/`Alerts`), live filter updates (`Monitoring`/`Alerts`/`Chat`), inline PII/reconciliation actions, schema switching, `.uka` export, and crawler triggers.
+- **Release & Test Coverage:** **224 / 224 passing automated tests** across unit, integration, guardrails, auth, UKA core/extension, and cross-feature v4 E2E workflows (`100%` pass rate) alongside clean Vite production bundling.
+
+---
+
+## What was in v3
 
 - **Universal Knowledge Artifact (.uka):** An open, portable, vendor-agnostic container standard (`application/x-uka+zip`) packaging active Neo4j graph subgraphs, Qdrant vector chunks, Palantir-style domain ontologies, conversational memory, and multimodal companion sidecars with cryptographic SHA-256 integrity verification.
 - **UKA FastMCP Server & Ecosystem Adapters:** Standalone FastMCP server exposing 7 inspection, search, and graph querying tools to Claude Desktop, Cursor, and external agents, paired with out-of-the-box adapters for Claude.ai exports, Cursor chats, and Markdown notes.
@@ -36,17 +50,19 @@ An enterprise-grade cognitive knowledge intelligence platform that transforms un
 
 ```
 cognitive-knowledge-platform/
+├── extensions/
+│   └── uka-web-extension/  # Manifest V3 Chrome extension (.uka web clipper & side panel inspector)
 ├── packages/
 │   ├── ai-gateway/         # Multi-model routing, LiteLLM fallback chains, rate limiting & caching
-│   ├── guardrails/         # PII/PHI masking (Presidio), AST validation (read-only Cypher/SQL), injection defense
-│   ├── ontology-engine/    # Multi-domain YAML schemas (healthtech, fintech, edtech, enterprise_ops)
-│   ├── mcp-servers/        # Model Context Protocol servers for Neo4j, Qdrant, and PostgreSQL
-│   ├── agent-harness/      # ADK cognitive runtime, context engine, reflection loops, UKA exporter
+│   ├── guardrails/         # Hybrid NER & PEP-PDP governance, CMS/DEA validators, RBAC TokenMap, AST validation
+│   ├── ontology-engine/    # Multi-domain YAML schemas + Dynamic Ontology Evolution engine
+│   ├── mcp-servers/        # Model Context Protocol servers for Neo4j, Qdrant, PostgreSQL + The Mechanic
+│   ├── agent-harness/      # ADK cognitive runtime, context engine, reconciler, reflection loops, UKA exporter
 │   ├── uka-core/           # Universal Knowledge Artifact (.uka) models, writer, reader, and importer
 │   └── uka-mcp-server/     # FastMCP server exposing .uka bundles to Claude Desktop and Cursor
 └── platform-app/
-    ├── backend/            # FastAPI orchestrator, ingestion pipeline, REST API endpoints
-    ├── frontend-react/     # React + Vite SPA, dark-mode glassmorphism, Lucide icons, session manager
+    ├── backend/            # FastAPI orchestrator, ingestion, crawler, auth gate, alerts & Meta Agent routes
+    ├── frontend-react/     # React + Vite SPA (Chat, Ingest, Library, Alerts, Monitoring, Diagnostics, Admin, MetaAgentWidget)
     └── frontend/           # Streamlit UI (alternative lightweight client)
 ```
 
@@ -63,10 +79,11 @@ cognitive-knowledge-platform/
 - **[UKA Core](packages/uka-core/)**: Standalone Python package implementing the `.uka` container specification, Pydantic v2 schemas, cryptographic SHA-256 verification, and database rehydration.
 - **[UKA FastMCP Server](packages/uka-mcp-server/)**: FastMCP server connecting `.uka` archives directly to Claude Desktop, Cursor, and Antigravity over STDIO/SSE.
 
-### Platform Apps (`platform-app/`)
+### Platform Apps & Extensions
 
-- **Backend (FastAPI)**: Central REST API orchestrator that wires all packages together, exposing endpoints for querying (`/api/v2/query`), ingestion (`/api/v2/ingest`), sessions (`/api/v2/sessions`), diagnostics (`/api/v2/diagnostics`), admin governance (`/api/v2/admin/config`), and UKA export/import (`/api/v2/sessions/{id}/export/uka`, `/api/v2/uka/import`).
-- **Frontend (React + Vite)**: Modern single-page application with dark-mode glassmorphic aesthetics, Lucide React icons, real-time data sources traceability, multi-session management, and UKA export & drag-and-drop rehydration modal.
+- **Backend (FastAPI)**: Central REST API orchestrator exposing `/api/v2/query` (batch & SSE), `/api/v2/ingest`, `/api/v2/auth/*`, `/api/v2/crawler/*`, `/api/v2/alerts/*`, `/api/v2/reconciliation/*`, `/api/v2/ontology/evolution/*`, `/api/v2/guardrails/inspect`, `/api/v2/meta-agent/*`, `/api/v2/sessions/{id}/export/uka`, and `/api/v2/uka/import`.
+- **Frontend (React + Vite)**: Dark-mode glassmorphic SPA featuring `AccessModal`, Chat workspace with `.uka` export/import, Autonomous Crawler feed (`Ingest`), Standing Alerts manager (`Alerts`), Observability (`Monitoring`), `Admin` Hub (Live PII Inspector, Evolution Diffs, Self-Healing Reconciliation), and the floating `MetaAgentWidget`.
+- **Browser Extension (Manifest V3)**: Companion Chrome/Chromium web extension in [`extensions/uka-web-extension/`](extensions/uka-web-extension/README.md) for client-side `.uka` packaging, SHA-256 tamper inspection, and 1-click backend sync.
 - **Frontend (Streamlit)**: Streamlit-based interface providing chat, ingestion, and diagnostics.
 
 ---
@@ -79,6 +96,7 @@ The platform introduces the **Universal Knowledge Artifact (UKA)** format.
 - 🔄 **[UKA Flow & Lifecycle Guide](UKA_README.md)**: End-to-end lifecycle diagrams, usage tutorials, and rehydration guides.
 - 📦 **[UKA Core Documentation](packages/uka-core/README.md)**: Standalone Python package internals and code examples.
 - 🔌 **[UKA FastMCP Server](packages/uka-mcp-server/README.md)**: Connecting `.uka` bundles to Claude Desktop and Cursor.
+- 🌐 **[UKA Browser Web Extension](extensions/uka-web-extension/README.md)**: Clipping web pages directly into verified `.uka` bundles in Chrome/Chromium.
 
 ### Why UKA?
 In the current AI landscape, conversational memory and semantic context are locked into proprietary vendor ecosystems (e.g., OpenAI Threads, Anthropic context windows, or proprietary enterprise SaaS databases). Moving your AI application to a new model or platform requires starting from scratch.
@@ -169,14 +187,15 @@ Run the full automated test suite using `uv`:
 uv run pytest
 ```
 
-Test coverage includes:
-- `tests/test_uka/`: UKA models, streaming bundle writer, random-access reader, cryptographic verification, FastMCP tools, and ecosystem harvesters.
-- `tests/test_agent_harness/`: Canonical message formatting, context windowing, semantic distillation, infinite memory, and UKA active session exporter.
+Test coverage (224 tests passing) includes:
+- `tests/test_uka/`: UKA models, streaming bundle writer, random-access reader, cryptographic verification, FastMCP tools, ecosystem adapters, and Manifest V3 Web Extension validation.
+- `tests/test_agent_harness/`: Canonical message formatting, context windowing, semantic distillation, infinite memory, skill selection, and self-healing graph reconciliation.
 - `tests/test_mcp_servers/`: Neo4j graph tool, Qdrant retrieval tool, PostgreSQL tabular tool, and The Mechanic query self-correction loop.
-- `tests/test_guardrails/`: Presidio PII/PHI masking, zero-trust Shannon entropy secret scanning, read-only AST Cypher validation, and prompt injection shields.
+- `tests/test_guardrails/`: Hybrid NER, CMS NPI Luhn & DEA checksum validators, PEP-PDP policy engine, encrypted RBAC `TokenMap`, SecretScanner, AST Cypher/SQL safety, and edge-case/false-positive suites.
 - `tests/test_gateway/`: LiteLLM multi-provider routing, budget enforcement, caching, and telemetry recording.
-- `tests/test_integration/`: End-to-end multimodal ingestion (PDF, Markdown, PPTX, Image, Audio, Video) and UKA export/import REST API endpoints.
-- `tests/test_ontology_engine/`: Domain schema loading and LLM entity extraction.
+- `tests/test_crawler/`, `tests/test_auth/`, `tests/test_alerts/`: Autonomous watchdog/connectors/filters, dual-tier JWT auth & quotas, and standing rule evaluation.
+- `tests/test_integration/`: End-to-end multimodal ingestion, UKA REST endpoints, Alerts, Crawler, Evolution, Reconciliation, Meta Agent, and cross-feature v4 E2E workflows (`test_v4_e2e_cross_feature.py`).
+- `tests/test_ontology_engine/`: Domain schema loading, LLM entity extraction, and Palantir-compliant schema evolution.
 
 ### Running Regression Benchmarks
 ```bash

@@ -12,17 +12,29 @@ flowchart TB
     classDef model fill:#ECEFF1,stroke:#607D8B,stroke-width:2px,color:#263238
 
     subgraph ClientLayer ["CLIENT & API LAYER"]
-        UI["Streamlit UI\n(Graph Viewer + Agent Trace)"]:::client
-        FastAPIApp["FastAPI Service\n(Async + SSE Streaming)"]:::client
+        UI["React + Vite SPA\n(GraphRAG Chat + Alerts + Admin Hub + MetaAgentWidget)"]:::client
+        Ext["UKA Browser Extension (MV3)\n(Web Clipper + SHA-256 Inspector)"]:::client
+        FastAPIApp["FastAPI Service\n(Async + Auth Gate + SSE Streaming + Meta Agent)"]:::client
         UI <--> FastAPIApp
+        Ext -. ".uka Upload / Export" .-> FastAPIApp
+    end
+
+    subgraph AutonomousAgents ["AUTONOMOUS BACKGROUND AGENTS (v4)"]
+        Crawler["Autonomous Data Crawler\n(Watchdog + Cloud + Webhook)"]:::harness
+        Reconciler["Self-Healing Reconciler\n(Entity Dedupe + Rollback)"]:::harness
+        Alerts["Proactive Alerting Engine\n(Thresholds + Cypher Standing Goals)"]:::harness
+        EvoAgent["Ontology Evolution Agent\n(Candidate Clustering + YAML Diff)"]:::harness
     end
 
     subgraph AgentHarness ["AGENT HARNESS (packages/agent-harness)"]
         direction TB
-        subgraph GuardrailsEngine ["Guardrails & Governance (packages/guardrails)"]
-            PIIMasker["Data Protection Tier\n(Dynamic PII/PHI/PCI Masker)"]:::harness
+        subgraph GuardrailsEngine ["PEP-PDP Guardrails & Governance (packages/guardrails)"]
+            PIIMasker["Data Protection Tier\n(Presidio + Zero-Shot NER + Luhn/DEA + RBAC TokenMap)"]:::harness
+            PolicyPDP["Policy Decision Point (PDP)\n(+ Optional OPA Bridge)"]:::harness
             ASTValidator["Tool Input Safety\n(Cypher/SQL AST Read-Only)"]:::harness
-            FaithGuard["Output Verification\n(Groundedness Check)"]:::harness
+            FaithGuard["Output Verification\n(Groundedness + Rehydration Gate)"]:::harness
+            PIIMasker <--> PolicyPDP
+            FaithGuard <--> PolicyPDP
         end
         subgraph ExecutionEngine ["Loop & Context Engine"]
             ADKRunner["Google ADK Agent Runner\n(Step Budget + Reflection)"]:::harness
@@ -72,6 +84,11 @@ flowchart TB
     end
 
     FastAPIApp <--> AgentHarness
+    FastAPIApp <--> AutonomousAgents
+    Crawler --> OntologyEng
+    Alerts -. "Standing Rules" .-> GraphMCP
+    Reconciler <--> GraphMCP
+    EvoAgent --> OntologyEng
     ADKRunner -- "LLM Calls Only" --> AIGateway
     AIGateway <--> Gemini
     AIGateway <--> Ollama
